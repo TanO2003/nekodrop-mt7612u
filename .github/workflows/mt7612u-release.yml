@@ -82,7 +82,7 @@ jobs:
           choco install innosetup --no-progress -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not $env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT = 'C:\vcpkg' }
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libusb:x64-windows pkgconf:x64-windows openssl:x64-windows
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libusb:x64-windows pkgconf:x64-windows 'openssl[tools]:x64-windows'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "VCPKG_INSTALLATION_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
