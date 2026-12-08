@@ -99,7 +99,7 @@ jobs:
           $installer = "build\nekodrop-$env:BUILD_VERSION-setup.exe"
           if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'USB installer was not built' }
           $status = & .\build\stage\NekoDropService.exe --status
-          if ($LASTEXITCODE -or $status -notmatch 'MT7612U') { throw 'Service is not the USB-only build' }
+          if ($LASTEXITCODE -or ($status -join "`n") -notmatch 'MT7612U') { throw 'Service is not the USB-only build' }
           $test = Start-Process .\build\stage\nekodrop.exe -ArgumentList '--update-selftest' -WindowStyle Hidden -Wait -PassThru
           if ($test.ExitCode) { throw "Fork updater self-test exited $($test.ExitCode)" }
           Get-FileHash -LiteralPath $installer -Algorithm SHA256
