@@ -624,6 +624,7 @@ if (-not $isAdmin) {
 }
 
 $Source = $PSScriptRoot
+$UsbOnly = Test-Path -LiteralPath (Join-Path $Source 'mt7612u-usb-only') -PathType Leaf
 # The setup runs this hidden: keep a log, and say what failed through the exit
 # code and install-error.txt, which the setup shows.
 $LogDir = Join-Path $env:ProgramData 'nekodrop'
@@ -661,6 +662,17 @@ function Step($what, [scriptblock]$do) {
   if (-not $DryRun) { & $do }
 }
 
+if ($UsbOnly) {
+  $usb = @(Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB\VID_0E8D&PID_7612\*')
+  if ($usb.Count -ne 1) { throw 'Plug in exactly one USB MT7612U (0E8D:7612).' }
+  if ((Get-PnpDeviceProperty -InstanceId $usb[0].InstanceId -KeyName DEVPKEY_Device_Service).Data -ne 'WinUSB') {
+    throw 'Bind only the MT7612U USB adapter (0E8D:7612) to WinUSB before installing.'
+  }
+  foreach ($file in 'radio\nekodrop-radio-mt76x2u.exe', 'radio\libusb-1.0.dll', 'radio\firmware\mt7662.bin',
+                    'radio\firmware\mt7662_rom_patch.bin', 'awdl\wintun.dll') {
+    if (-not (Test-Path -LiteralPath (Join-Path $Source $file) -PathType Leaf)) { throw "USB installer missing $file" }
+  }
+} else {
 $pnpAll = @(Get-PnpDevice -PresentOnly)
 if (-not ($pnpAll | Where-Object { Test-SupportedWifiCard $_ })) {
   $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
@@ -676,6 +688,7 @@ if (-not ($pnpAll | Where-Object { Test-SupportedWifiCard $_ })) {
   } catch { }
   if (-not $refusal) { $refusal = $NoSupportedCard }
   throw $refusal
+}
 }
 
 'Files'
@@ -829,6 +842,7 @@ public static extern bool MoveFileEx(string from, string to, int flags);
   }
 }
 
+if (-not $UsbOnly) {
 'Driver'
 $driver = Join-Path $Target 'driver'
 # signtool.exe with its output captured. Under $ErrorActionPreference = 'Stop',
@@ -929,6 +943,7 @@ Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
   try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
   catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
 }
+}
 Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Huawei and Xiaomi Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   # Remove explicit Block rules for nekodrop's executables (commonly left behind
@@ -948,6 +963,10 @@ Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Hua
   # Three separated ranges so a 100-port Hyper-V/WinNAT excluded block (#30) cannot cover all of them.
   New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop receiver' -Protocol TCP -LocalPort '8771-8779', '18771-18779', '28771-28779' | Out-Null
   New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop discovery' -Protocol UDP -LocalPort 5353 | Out-Null
+  if ($UsbOnly) {
+    $usbMdns = @{ Protocol = 'UDP'; LocalPort = 18753; RemotePort = 5353; Program = (Join-Path $Target 'python\python.exe') }
+    New-NetFirewallRule @common @usbMdns -DisplayName 'nekodrop USB AirDrop mDNS replies' | Out-Null
+  }
   $pyExe = Join-Path $Target 'python\python.exe'
   if (Test-Path -LiteralPath $pyExe) {
     New-NetFirewallRule -Group $FirewallGroup -DisplayName 'nekodrop AirDrop engine' -Direction Inbound -Action Allow -Profile Any -Program $pyExe -RemoteAddress 'fe80::/64', 'LocalSubnet' | Out-Null

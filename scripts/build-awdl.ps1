@@ -19,6 +19,17 @@ if (-not (Test-Path "$winawdl\upstream\owl\radiotap\radiotap.c")) {
 }
 & python -I "$PSScriptRoot\patch-awdl.py" $winawdl
 if ($LASTEXITCODE -ne 0) { throw 'awdld patch failed' }
+$owl = "$winawdl\upstream\owl"
+$fixedDiscovery = "$repo\mt76x2uradio\patches\owl-fixed-discovery.patch"
+function Test-AppliedFixedDiscovery {
+  $ErrorActionPreference = 'Continue'
+  git -C $owl apply --reverse --check $fixedDiscovery 2>$null
+  return $LASTEXITCODE -eq 0
+}
+if (-not (Test-AppliedFixedDiscovery)) {
+  git -C $owl apply $fixedDiscovery
+  if ($LASTEXITCODE -ne 0) { throw 'fixed channel discovery patch failed' }
+}
 $env:PATH = "$MinGW;$env:PATH"
 $build = "$winawdl\build\awdl"
 $make = if (Test-Path "$MinGW\mingw32-make.exe") { "$MinGW\mingw32-make.exe" } else { "$MinGW\make.exe" }

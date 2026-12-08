@@ -134,6 +134,20 @@ public sealed class ServiceConfig
     public bool CardOffBus { get; set; }
     /// <summary>Intel's own INF (oemNN.inf), remembered when the card is first taken.</summary>
     public string VendorInf { get; set; } = "";
+    /// <summary>
+    /// Experimental: drive a MediaTek MT7612U (MT76x2) USB adapter for AirDrop
+    /// through the user-mode USB radio (radio\nekodrop-radio-mt76x2u.exe) instead
+    /// of a PCI card. When on, the service runs a dedicated USB-only path that
+    /// never enumerates, binds the register proxy to, or takes any PCI card, so a
+    /// built-in Wi-Fi card (e.g. an Intel AX200 on an 802.1X network) is never
+    /// opened and keeps its connection. AirDrop runs on demand (the USB radio has
+    /// no Wi-Fi station). Off by default; needs the MT7612U bound to WinUSB and
+    /// the MT7662 firmware beside the radio. See docs/MT7612U-USB.md.
+    /// </summary>
+    public bool Mt76x2uUsb { get; set; }
+    /// <summary>The AWDL channel the MT7612U USB radio fixes on (6, 44 or 149); the
+    /// chip cannot hop on social-slot deadlines, so it stays here. Default 6.</summary>
+    public int Mt76x2uChannel { get; set; } = 6;
 
     public static string Folder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "nekodrop");

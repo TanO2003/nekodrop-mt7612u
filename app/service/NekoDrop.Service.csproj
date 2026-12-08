@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup Condition="'$(NekoUsbOnly)' == 'true'">
+    <DefineConstants>$(DefineConstants);NEKODROP_MT7612U</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>

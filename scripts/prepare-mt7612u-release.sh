@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+base=$(git rev-parse HEAD)
+git fetch --no-tags https://github.com/zheznanohana/nekodrop.git refs/heads/main
+upstream=$(git rev-parse FETCH_HEAD)
+git switch -c mt7612u-candidate
+git config user.name 'github-actions[bot]'
+git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+if ! git merge-base --is-ancestor "$upstream" "$base"; then
+  if ! git merge --no-ff --no-commit "$upstream"; then
+    git rev-parse -q --verify MERGE_HEAD >/dev/null
+  fi
+  # Keep this fork's reviewed workflows across upstream syncs.
+  git restore --source="$base" --staged --worktree -- .github/workflows
+  if [[ -n $(git diff --name-only --diff-filter=U) ]]; then
+    git diff --name-only --diff-filter=U
+    echo '::error::Upstream merge needs manual conflict resolution. No branch or release was changed.'
+    exit 1
+  fi
+  git commit -m "Merge nekodrop upstream ${upstream:0:12}"
+elif [[ ${REBUILD:-false} != true ]]; then
+  tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=15" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // ""')
+  if [[ -n "$tag" ]] && [[ $(git rev-parse -q --verify "$tag^{commit}" || true) == "$base" ]]; then
+    echo 'No upstream or fork changes since the last release.'
+    exit 0
+  fi
+fi
+
+upstream_version=$(sed -nE 's/.*<Version>([0-9]+\.[0-9]+\.[0-9]+)<\/Version>.*/\1/p' app/client/NekoDrop.csproj)
+[[ $upstream_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+version="$upstream_version.$GITHUB_RUN_NUMBER"
+git bundle create candidate.bundle refs/heads/mt7612u-candidate
+{
+  echo 'build=true'
+  echo "base=$base"
+  echo "version=$version"
+  echo "revision=$(git rev-parse HEAD)"
+  echo "upstream=$upstream"
+} >> "$GITHUB_OUTPUT"

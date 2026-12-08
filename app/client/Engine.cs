@@ -104,6 +104,9 @@ public sealed class Engine
         var openssl = Path.Combine(Root, "openssl");
         if (Directory.Exists(openssl)) psi.Environment["PATH"] = openssl + ";" + Environment.GetEnvironmentVariable("PATH");
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
+#if NEKODROP_MT7612U
+        psi.Environment["NEKODROP_AWDL_QUERY_PORT"] = "18753";
+#endif
         psi.Environment["NEKODROP_SERVICE_ID"] = s.ServiceId; /* one device on the iPhone across restarts */
         if (s.MediaFormat == "original") psi.Environment["NEKODROP_MEDIA_MODE"] = "original";
         // Contacts Only: the Apple ID identity for installer\nekodrop_identity.py.

@@ -61,6 +61,11 @@ public sealed partial class Supervisor
         }
         catch (Exception) { }
         Say($"===== nekodrop service {version}; {windows}; mode {_cfg.Mode}, country \"{_cfg.Country}\" =====");
+        if (UsesUsbOnly)
+        {
+            Say("card: MediaTek MT7612U (USB)");
+            return;
+        }
         try
         {
             Card.Manual = (_cfg.ManualCard, _cfg.ManualModel);

@@ -41,6 +41,7 @@ public sealed partial class Supervisor
     /// <summary>Refreshes the list; `ssid` makes it a directed scan (hidden networks).</summary>
     public void WifiScan(string? ssid = null, bool background = false)
     {
+        if (UsesUsbOnly) return;
         if (State != RadioState.On) return;
         var mtkBackground = background && Chip.Traits.SlowScan;
         lock (_lock)
@@ -169,6 +170,7 @@ public sealed partial class Supervisor
 
     public void WifiDisconnect()
     {
+        if (UsesUsbOnly) return;
         lock (_lock)
         {
             _userOff = true;

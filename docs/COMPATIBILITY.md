@@ -15,6 +15,13 @@ nekodrop drives the Wi-Fi chip directly from user mode so Windows can speak Appl
 | **Wi-Fi + AirDrop together (Concurrent)** | nekodrop runs both your Wi-Fi connection and AWDL on one card. | Backend includes a user-mode Wi-Fi station (`supports_station = true`). |
 | **On-Demand** | Windows' native driver runs Wi-Fi normally; nekodrop takes the card only while sending/receiving AirDrop and hands it right back. | Core AWDL listener/injector only (works for cards without a user-mode Wi-Fi station). |
 
+## Experimental USB support
+
+The [MT7612U USB backend](MT7612U-USB.md) has exchanged AWDL frames on
+`USB\VID_0E8D&PID_7612&REV_0100` using a separate Windows Wi-Fi adapter for
+internet access. The separate USB test bundle has transferred files both
+ways with an iPhone. Windows WLAN driver restoration awaits live validation.
+
 ---
 
 ## Intel (`VEN_8086`) — `iwx` backend

@@ -19,6 +19,10 @@
 # before anything is written.
 # Log: %ProgramData%\nekodrop\restore.log
 param([switch]$Uninstall, [switch]$SelfTest)
+if (-not $SelfTest -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'mt7612u-usb-only') -PathType Leaf)) {
+  Write-Host 'This installation uses the dedicated MT7612U USB adapter. Windows Wi-Fi drivers remain under Windows control.'
+  exit 0
+}
 $ErrorActionPreference = 'Continue'
 
 # ------------------------------------------------ standalone vendor rollback data

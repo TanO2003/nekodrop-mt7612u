@@ -87,7 +87,9 @@ public sealed partial class Supervisor
         Publish();
         try
         {
-            KillDaemons();
+            if (!KillDaemons() && UsesUsbOnly)
+                throw new InvalidOperationException("USB AirDrop did not stop cleanly");
+            if (UsesUsbOnly) return LaunchMt76x2uUsbLocked(channel, epoch, gen);
             string? staConf = null;
             Guid? stationTapId = null;
             Wlan.Network? stationNet = null;
@@ -336,6 +338,7 @@ public sealed partial class Supervisor
     {
         string exe = Path.Combine(_root, "awdl", "awdld.exe");
         string[] args = ["-c", channel.ToString()];
+        if (UsesUsbOnly) args = [.. args, "-s", "1", "-j", "400"];
         if (_awdlHe80)
         {
             if (AwdldTakesHighThroughput(exe)) args = ["-c", channel.ToString(), "-H", "-M", "1500"];
@@ -347,7 +350,12 @@ public sealed partial class Supervisor
             if (AwdldTakesFixedAddress(exe)) args = [.. args, "-a", StableAwdlMac()];
             else Say("awdld does not take -a (built from source?): the AWDL address changes every run");
         }
-        _awdld = Spawn(exe, args, OnAwdldLine);
+        _awdld = Spawn(exe, args, OnAwdldLine, UsesUsbOnly ? psi =>
+        {
+            psi.Environment.Remove("AWDL_CHANSEQ");
+            psi.Environment.Remove("AWDL_FOLLOW_MASTER_SEQ");
+            psi.Environment["AWDL_FIXED_CHANNEL_DISCOVERY"] = "1";
+        } : null);
     }
 
     /// <summary>
@@ -436,6 +444,7 @@ public sealed partial class Supervisor
 
     void TakeCard()
     {
+        if (UsesUsbOnly) throw new InvalidOperationException("PCI takeover is disabled in USB mode");
         var card = Card.Find() ?? throw new InvalidOperationException(
             "no supported Wi-Fi card found (Settings > Wi-Fi card lets you choose the model by hand)");
         _takenCard = card;
@@ -504,7 +513,7 @@ public sealed partial class Supervisor
         throw new CardBindException($"the register proxy was bound but did not start ({state})", new TimeoutException());
     }
 
-    Process Spawn(string exe, IEnumerable<string> args, Action<string> onLine)
+    Process Spawn(string exe, IEnumerable<string> args, Action<string> onLine, Action<ProcessStartInfo>? configure = null)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -516,6 +525,7 @@ public sealed partial class Supervisor
             WorkingDirectory = Path.GetDirectoryName(exe)!,
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
+        configure?.Invoke(psi);
         var p = Process.Start(psi) ?? throw new InvalidOperationException("cannot start " + exe);
         p.ErrorDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
         p.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
@@ -573,6 +583,7 @@ public sealed partial class Supervisor
 
     bool KillDaemons()
     {
+        if (UsesUsbOnly) return StopUsbDaemons();
         bool clean = true;
         if (Chip.Traits.FinishScanBeforeStop) WaitForRadioScan(TimeSpan.FromSeconds(15));
         foreach (var p in new[] { _awdld, _radio })

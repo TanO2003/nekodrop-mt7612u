@@ -1,0 +1,198 @@
+diff --git a/src/mt7612u/Mt7612uRadio.cpp b/src/mt7612u/Mt7612uRadio.cpp
+index 26430cd..6f5950e 100644
+--- a/src/mt7612u/Mt7612uRadio.cpp
++++ b/src/mt7612u/Mt7612uRadio.cpp
+@@ -181,6 +181,9 @@ void Mt7612uRadio::bring_up(SelectedChannel channel) {
+       throw std::runtime_error(std::string("MT7612U bring-up failed: ") +
+                                (err ? err : "unknown"));
+     _logger->info("MT7612U up: ASIC 0x{:08x}", mt7612u_asic_version(_dev));
++    mt7612u_use_background_tx_pipe(_dev, _cfg.mt7612u.tx_background_pipe);
++    _logger->info("MT7612U USB data OUT endpoint: {}",
++                  _cfg.mt7612u.tx_background_pipe ? "0x05" : "0x04");
+     /* Replays base AND offset, so neither is lost across a Stop()/re-Init().  */
+     if (_txpwr_dbm != 20 || _txpwr_offset_qdb != 0)
+       mt7612u_set_txpower(_dev, txpower_target_dbm());
+diff --git a/src/mt7612u/async.cpp b/src/mt7612u/async.cpp
+index 1567140..58fecaa 100644
+--- a/src/mt7612u/async.cpp
++++ b/src/mt7612u/async.cpp
+@@ -141,6 +141,9 @@ static void LIBUSB_CALL tx_done(struct libusb_transfer *t)
+ 	struct mt_async *a = s->a;
+ 
+ 	a->lock.lock();
++	a->tx_last_completion_status = t->status;
++	a->tx_last_completion_bytes = t->actual_length;
++	a->tx_last_completion_expected = t->length;
+ 	if (t->status == LIBUSB_TRANSFER_COMPLETED &&
+ 	    t->actual_length == t->length) {
+ 		a->tx_done_n++;
+@@ -158,6 +161,19 @@ static void LIBUSB_CALL tx_done(struct libusb_transfer *t)
+ 	a->lock.unlock();
+ }
+ 
++/* Call only with a->lock held. Values describe USB requests, not RF ACKs. */
++static void log_tx_ring(const struct mt_async *a, const char *stage)
++{
++	LOG("USB TX %s: submitted=%llu completed=%llu errors=%llu inflight=%d/%d "
++	    "last_submit_error=%d last_completion_status=%d completion_bytes=%d/%d "
++	    "rx_frames=%llu rx_inflight=%d",
++	    stage, (unsigned long long)a->tx_submitted, (unsigned long long)a->tx_done_n,
++	    (unsigned long long)a->tx_err, a->tx_inflight, MT_TX_RING,
++	    a->tx_last_submit_error, a->tx_last_completion_status,
++	    a->tx_last_completion_bytes, a->tx_last_completion_expected,
++	    (unsigned long long)a->rx_frames, a->rx_inflight);
++}
++
+ int mt_async_start(struct mt7612u_dev *d, mt7612u_rx_cb cb, void *user)
+ {
+ 	if (d->transfers_stranded) {
+@@ -276,6 +292,7 @@ void mt_async_stop(struct mt7612u_dev *d)
+ 	if (!a) return;
+ 
+ 	a->lock.lock();
++	log_tx_ring(a, "before cancel");
+ 	a->rx_active = 0;
+ 	a->stopping = 1;
+ 	a->lock.unlock();
+@@ -296,6 +313,7 @@ void mt_async_stop(struct mt7612u_dev *d)
+ 		a->cv.wait_for(a->lock, std::chrono::milliseconds(10));
+ 	stuck_tx = a->tx_inflight;
+ 	stuck_rx = a->rx_inflight;
++	log_tx_ring(a, "after cancel");
+ 	a->running = 0;
+ 	/* A stranded transfer's frames are counted as failed now, and every
+ 	 * slot of a leaked ring lets go of the device: a completion, if one
+@@ -390,7 +408,24 @@ int mt_async_tx_submit(struct mt7612u_dev *d, const uint8_t *buf, int len,
+ 		 * as the wait expired is still taken, rather than refusing a
+ 		 * send the ring could have carried. */
+ 		if (std::chrono::steady_clock::now() >= until) {
++			const bool report = !a->tx_full_reported;
++			if (report) {
++				a->tx_full_reported = true;
++				log_tx_ring(a, "slot wait expired");
++			}
+ 			a->lock.unlock();
++			/* Vendor reads take io_lock and may pump libusb. Never read
++			 * registers under the ring lock or from a USB callback. */
++			if (report) {
++				uint32_t dma, mac, wpdma;
++				const int dma_rc = mt_rr_chk(d, CFG_ADDR(MT_USB_U3DMA_CFG), &dma);
++				const int mac_rc = mt_rr_chk(d, MT_MAC_STATUS, &mac);
++				const int wpdma_rc = mt_rr_chk(d, MT_WPDMA_GLO_CFG, &wpdma);
++				LOG("USB TX stalled registers: U3DMA=%08x (rc=%d) "
++				    "MAC_STATUS=%08x (rc=%d) WPDMA=%08x (rc=%d)",
++				    dma_rc ? 0 : dma, dma_rc, mac_rc ? 0 : mac, mac_rc,
++				    wpdma_rc ? 0 : wpdma, wpdma_rc);
++			}
+ 			return -1;
+ 		}
+ 		a->cv.wait_until(a->lock, until);
+@@ -402,7 +437,7 @@ int mt_async_tx_submit(struct mt7612u_dev *d, const uint8_t *buf, int len,
+ 	a->lock.unlock();
+ 
+ 	memcpy(a->tx_buf[idx], buf, (size_t)len);
+-	libusb_fill_bulk_transfer(a->tx[idx], d->h, MT_EP_OUT_AC_BE,
++	libusb_fill_bulk_transfer(a->tx[idx], d->h, d->tx_out_ep,
+ 	                          a->tx_buf[idx], len, tx_done,
+ 	                          &a->tx_slot[idx], 0);
+ 
+@@ -425,8 +460,10 @@ int mt_async_tx_submit(struct mt7612u_dev *d, const uint8_t *buf, int len,
+ 		a->tx_busy[idx] = 0;
+ 		a->tx_inflight--;
+ 		/* A refusal because a stop began is not a transfer error. */
+-		if (!stop_refused)
++		if (!stop_refused) {
++			a->tx_last_submit_error = rc;
+ 			a->tx_err++;
++		}
+ 		a->cv.notify_all();
+ 	} else {
+ 		a->tx_slot[idx].submitted = 1;
+diff --git a/src/mt7612u/include/mt7612u/mt7612u.h b/src/mt7612u/include/mt7612u/mt7612u.h
+index 3dd958a..120af82 100644
+--- a/src/mt7612u/include/mt7612u/mt7612u.h
++++ b/src/mt7612u/include/mt7612u/mt7612u.h
+@@ -139,6 +139,9 @@ struct mt7612u_dev *mt7612u_open_selected(const char *selector,
+ struct mt7612u_dev *mt7612u_open_handle(void *h, void *ctx, const char *fw_dir,
+                                         const char **err);
+ 
++/* Select the background data OUT pipe before starting the transfer ring. */
++void mt7612u_use_background_tx_pipe(struct mt7612u_dev *dev, int enable);
++
+ void mt7612u_close(struct mt7612u_dev *dev);
+ 
+ /*
+diff --git a/src/mt7612u/internal.h b/src/mt7612u/internal.h
+index 78d6709..b62139c 100644
+--- a/src/mt7612u/internal.h
++++ b/src/mt7612u/internal.h
+@@ -164,6 +164,9 @@ struct mt_async {
+ 	 * timeout, could hold the ring past the stop's wait. */
+ 	int stopping;
+ 	int tx_inflight, rx_inflight;
++	bool tx_full_reported;
++	int tx_last_submit_error, tx_last_completion_status;
++	int tx_last_completion_bytes, tx_last_completion_expected;
+ 	mt7612u_rx_cb cb;
+ 	void *cb_user;
+ 	uint64_t tx_submitted, tx_done_n, tx_err, rx_frames, rx_err, rx_invalid;
+@@ -207,6 +210,7 @@ struct mt7612u_dev {
+ 	std::atomic<int> ep4_owner{MT_EP4_NONE};
+ 	uint8_t  chan;
+ 	uint8_t  bw;
++	uint8_t  tx_out_ep = MT_EP_OUT_AC_BE;
+ 	/* Recursive: the PHY tick holds this and then nests mt_vendor_req /
+ 	 * mt_mcu_send, which take it again. As a member it is constructed with
+ 	 * the device, which is what retires the old io_lock_ready flag: a zeroed
+diff --git a/src/mt7612u/radiotap.cpp b/src/mt7612u/radiotap.cpp
+index 877f6d5..9479e03 100644
+--- a/src/mt7612u/radiotap.cpp
++++ b/src/mt7612u/radiotap.cpp
+@@ -334,7 +334,7 @@ size_t mt7612u_send_packets(struct mt7612u_dev *d,
+ 		} else {
+ 			int n = 0;
+ 
+-			if (mt_bulk(d, MT_EP_OUT_AC_BE, buf, (int)off, &n, 500) == 0)
++			if (mt_bulk(d, d->tx_out_ep, buf, (int)off, &n, 500) == 0)
+ 				sent += n_in_buf;
+ 		}
+ 	}
+diff --git a/src/mt7612u/tx.cpp b/src/mt7612u/tx.cpp
+index 0a0de69..3caef7f 100644
+--- a/src/mt7612u/tx.cpp
++++ b/src/mt7612u/tx.cpp
+@@ -246,6 +246,12 @@ int mt_tx_build(struct mt7612u_dev *d, uint8_t *buf, size_t bufsz,
+ 	return total;
+ }
+ 
++void mt7612u_use_background_tx_pipe(struct mt7612u_dev *d, int enable)
++{
++	if (d && !d->a)
++		d->tx_out_ep = enable ? MT_EP_OUT_AC_BK : MT_EP_OUT_AC_BE;
++}
++
+ int mt_tx_raw(struct mt7612u_dev *d, const void *frame, size_t len,
+               const struct mt7612u_tx_rate *rate, uint8_t wcid, unsigned opts)
+ {
+@@ -260,7 +266,7 @@ int mt_tx_raw(struct mt7612u_dev *d, const void *frame, size_t len,
+ 	if (d->a)
+ 		return mt_async_tx_submit(d, buf, total, 1);
+ 
+-	rc = mt_bulk(d, MT_EP_OUT_AC_BE, buf, total, &n, 500);
++	rc = mt_bulk(d, d->tx_out_ep, buf, total, &n, 500);
+ 	if (rc) { ERR("tx bulk out: %s", libusb_error_name(rc)); return -1; }
+ 	if (n != total) { ERR("tx short write %d/%d", n, total); return -1; }
+ 	return 0;
+diff --git a/src/DeviceConfig.h b/src/DeviceConfig.h
+index cd6277e..4ab5ad0 100644
+--- a/src/DeviceConfig.h
++++ b/src/DeviceConfig.h
+@@ -634,6 +637,8 @@ struct DeviceConfig {
+      * device class both stay free of ambient process state; the demos fold the
+      * variable in, the way they do for every other knob in this file. */
+     std::optional<std::string> firmware_dir;
++    // Alternate MT7612U USB data OUT pipe. Default keeps upstream behavior.
++    bool tx_background_pipe = false;
+     /* env: DEVOURER_MT7612U_PHY_TICK — 0 disables the backend's 1 Hz PHY tick
+      * (MCU channel calibration + temperature calibration + RX gain tracking,
+      * mt7612u_phy_tick()). Measurement control only: without the tick a

@@ -41,13 +41,25 @@ if (args.Contains("--give-back"))
         return;
     }
     // The process ends here: wait for the vendor driver's interface and restore in line.
-    if (Card.Find() is { } card) WlanBackup.Restore(Console.WriteLine, TimeSpan.FromSeconds(60), card.InstanceId);
+    if (!s.UsesUsbOnly && Card.Find() is { } card) WlanBackup.Restore(Console.WriteLine, TimeSpan.FromSeconds(60), card.InstanceId);
     return;
 }
 
 // --status: what the service would work with (no keys are read or printed).
 if (args.Contains("--status"))
 {
+    var cfg = ServiceConfig.Load();
+    #if NEKODROP_MT7612U
+    bool usbOnly = true;
+#else
+    bool usbOnly = cfg.Mt76x2uUsb;
+#endif
+    if (usbOnly)
+    {
+        Console.WriteLine($"card: MediaTek MT7612U (USB 0e8d:7612), configured channel {cfg.Mt76x2uChannel}");
+        Console.WriteLine($"mode {cfg.Mode}; AirDrop uses the USB radio");
+        return;
+    }
     var tap = StationTap.Find();
     Console.WriteLine(tap is null ? "station TAP: no nekodrop TAP-Windows adapter found"
         : $"station TAP: {tap.Name} {tap.Id} ({tap.OperationalStatus})");
@@ -71,7 +83,6 @@ if (args.Contains("--status"))
         ? Wlan.Current(out why, readKey: false, interfaceId: wlan) : null;
     Console.WriteLine(net is null ? $"wifi: {why}"
         : $"wifi: \"{net.Ssid}\" {net.Bssid} channel {net.Channel}, {net.Security}{(why == "" ? "" : " - " + why)}");
-    var cfg = ServiceConfig.Load();
     Console.WriteLine($"mode {cfg.Mode}, start channel {cfg.StartChannel}, country \"{cfg.Country}\", peer channel {cfg.PeerChannel}");
     return;
 }

@@ -110,6 +110,9 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 > **晋级与降级**：任一型号在提交对应标准的真机诊断报告与测速记录后即可晋级（Bronze → Silver → Gold → Platinum → Diamond）；若出现严重回归且长期无人维护，将降回对应等级。
 > 未列出的无线网卡暂不支持 AWDL。完整 PCI ID、固件版本与适配新网卡指南见 **[网卡兼容性](docs/COMPATIBILITY.zh-CN.md)** · **[网卡状态与适配新网卡](docs/CARDS.zh-CN.md)**。
 
+[实验性 MT7612U USB 后端](docs/MT7612U-USB.md) 已实测收发 AWDL 帧，
+上网连接由另一张 Windows 无线网卡保持，USB 测试包单独构建。
+
 ## 自助适配网卡
 
 如果你的网卡不在兼容列表里，可以用仓库自带的 [**`add-wifi-card` 技能**](.agents/skills/add-wifi-card/SKILL.md)，或者直接交给开源的 [**`wifi-card-adapter` agent**](.claude/agents/wifi-card-adapter.md)。

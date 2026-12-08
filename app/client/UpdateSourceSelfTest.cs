@@ -12,7 +12,7 @@ namespace NekoDrop;
 /// </summary>
 static class UpdateSourceSelfTest
 {
-    const string Url = "https://github.com/zheznanohana/nekodrop/releases/download/v9.9.9/nekodrop-9.9.9-setup.exe";
+    const string Url = "https://github.com/" + Updater.UpdateRepository + "/releases/download/v9.9.9/nekodrop-9.9.9-setup.exe";
     static readonly string M1 = Updater.Mirrors[0] + Url;
     static readonly string M2 = Updater.Mirrors[1] + Url;
 

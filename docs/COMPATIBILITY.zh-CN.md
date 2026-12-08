@@ -15,6 +15,12 @@ nekodrop 在用户态直接驱动无线网卡芯片，使 Windows 原生运行�
 | **同时连 Wi-Fi（Concurrent）** | nekodrop 用同一块网卡同时跑 Wi-Fi 上网和 AWDL 隔空投送。 | 后端自带用户态 Wi-Fi 站点（`supports_station = true`）。 |
 | **按需接管（On-Demand）** | 平时由 Windows 原厂驱动满速上网；仅在收发 AirDrop 时临时接管网卡，传完自动交还。 | 仅需基础 AWDL 监听/发包能力（无用户态 Wi-Fi 站点的网卡自动使用该模式）。 |
 
+## 实验性 USB 支持
+
+[MT7612U USB 后端](MT7612U-USB.md) 已在 `USB\VID_0E8D&PID_7612&REV_0100`
+上实测收发 AWDL 帧，由独立的 Windows 无线网卡保持网络连接。单独构建的
+USB 测试包已通过 iPhone 双向文件传输，Windows WLAN 驱动恢复仍待验证。
+
 ---
 
 ## Intel（`VEN_8086`）— `iwx` 后端

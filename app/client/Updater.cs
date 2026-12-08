@@ -24,12 +24,17 @@ namespace NekoDrop;
 /// </summary>
 public static class Updater
 {
-    const string ReleasesApi = "https://api.github.com/repos/zheznanohana/nekodrop/releases?per_page=15";
-    const string ReleasesAtom = "https://github.com/zheznanohana/nekodrop/releases.atom";
-    const string ReleasesLatest = "https://github.com/zheznanohana/nekodrop/releases/latest";
-    const string TagUrlPrefix = "https://github.com/zheznanohana/nekodrop/releases/tag/";
-    const string DownloadUrlPrefix = "https://github.com/zheznanohana/nekodrop/releases/download/";
-    public const string ReleasesPage = "https://github.com/zheznanohana/nekodrop/releases";
+#if NEKODROP_MT7612U
+    internal const string UpdateRepository = "TanO2003/nekodrop";
+#else
+    internal const string UpdateRepository = "zheznanohana/nekodrop";
+#endif
+    const string ReleasesApi = "https://api.github.com/repos/" + UpdateRepository + "/releases?per_page=15";
+    const string ReleasesAtom = ReleasesPage + ".atom";
+    const string ReleasesLatest = ReleasesPage + "/latest";
+    const string TagUrlPrefix = ReleasesPage + "/tag/";
+    const string DownloadUrlPrefix = ReleasesPage + "/download/";
+    public const string ReleasesPage = "https://github.com/" + UpdateRepository + "/releases";
 
     /// <summary>
     /// The public GitHub mirrors the source picker offers, in order ("镜像源 1",
@@ -120,7 +125,7 @@ public static class Updater
     }
 
     static string CachePath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop", "update-cache.json");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop", "update-cache-" + UpdateRepository.Replace('/', '-') + ".json");
 
     static (string? Etag, string? Json) ReadCache()
     {
@@ -159,11 +164,11 @@ public static class Updater
             {
                 var name = (string?)a?["name"] ?? "";
                 var digest = (string?)a?["digest"] ?? "";
-                if (!name.StartsWith("nekodrop-", StringComparison.Ordinal) || !name.EndsWith("-setup.exe", StringComparison.Ordinal)) continue;
+                if (!string.Equals(name, $"nekodrop-{v}-setup.exe", StringComparison.Ordinal)) continue;
                 // An installer without a published digest is never run.
-                if (!digest.StartsWith("sha256:", StringComparison.Ordinal)) continue;
+                if (!Regex.IsMatch(digest, @"\Asha256:[0-9a-fA-F]{64}\z")) continue;
                 var url = (string?)a?["browser_download_url"] ?? "";
-                if (!url.StartsWith("https://github.com/zheznanohana/nekodrop/releases/download/", StringComparison.Ordinal)) continue;
+                if (!string.Equals(url, $"{DownloadUrlPrefix}{tag}/{name}", StringComparison.OrdinalIgnoreCase)) continue;
                 if (best is null || v > best.Version)
                     best = new Release(v, tag, url, digest["sha256:".Length..].ToLowerInvariant(), preview, (string?)r["html_url"] ?? "");
             }

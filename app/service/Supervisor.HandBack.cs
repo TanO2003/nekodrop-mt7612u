@@ -60,6 +60,7 @@ public sealed partial class Supervisor
 
     bool EnsureVendorDriver(bool reconnect = false, bool resetCard = true, int epoch = -1, Task? tapRelease = null)
     {
+        if (UsesUsbOnly) return true;
         lock (_lock) _vendorDriverReturned = false;
         if (_takenCard is { } taken && DeferPendingBind(taken, epoch)) return false;
         var card = Card.Find(_takenCard?.InstanceId);

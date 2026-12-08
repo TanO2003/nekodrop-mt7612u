@@ -10,7 +10,8 @@
 #   nekodrop.exe (client), NekoDropService.exe (service), install/uninstall scripts
 # -Offline skips the downloads (Python embeddable, TAP-Windows) and uses what
 # build\downloads already holds.
-param([switch]$Offline, [string]$PythonVersion = '3.12.8', [string]$TapVersion = '9.24.7-I601')
+param([switch]$Offline, [string]$PythonVersion = '3.12.8', [string]$TapVersion = '9.24.7-I601',
+      [switch]$UsbOnly, [string]$ReleaseVersion)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\toolchain.ps1"
 $repo = Split-Path $PSScriptRoot -Parent
@@ -20,6 +21,22 @@ $tools = Initialize-Toolchain
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage, $downloads | Out-Null
 
+if ($UsbOnly) {
+  if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'USB builds require a four-part ReleaseVersion' }
+  $usbRoot = "$repo\mt76x2uradio"
+  & "$usbRoot\scripts\build-radio-mt76x2u.ps1"
+  if ($LASTEXITCODE -ne 0) { throw 'USB radio build failed' }
+  New-Item -ItemType Directory -Force "$stage\radio\firmware" | Out-Null
+  Copy-Item "$usbRoot\build\radio_mt76x2u\Release\nekodrop-radio-mt76x2u.exe", "$usbRoot\build\radio_mt76x2u\Release\libusb-1.0.dll" "$stage\radio\"
+  Copy-Item "$usbRoot\firmware\mt7662.bin", "$usbRoot\firmware\mt7662_rom_patch.bin", "$usbRoot\firmware\LICENCE.ralink" "$stage\radio\firmware\"
+  foreach ($fw in @{
+    'mt7662.bin' = 'F7E52492F58088CAE50E51A54CCA68E4ABC5B74F7D0B6B731DBB4C04465A94B6'
+    'mt7662_rom_patch.bin' = '6F0E871268F6E4D99196D90D89BCC09FE493D010366260A2CFCAA5DD66095F8C'
+  }.GetEnumerator()) {
+    if ((Get-FileHash "$stage\radio\firmware\$($fw.Key)").Hash -ne $fw.Value) { throw "Firmware hash mismatch: $($fw.Key)" }
+  }
+  New-Item -ItemType File "$stage\mt7612u-usb-only" | Out-Null
+} else {
 'radio'
 & "$PSScriptRoot\build-radio.ps1" | Out-Null
 New-Item -ItemType Directory -Force "$stage\radio\firmware" | Out-Null
@@ -53,6 +70,8 @@ Copy-Item "$mtkBuild\nekodrop-radio-mtk.exe" "$stage\radio\"
 Copy-Item "$mtkBuild\firmware\WIFI_MT7922_patch_mcu_1_1_hdr.bin", "$mtkBuild\firmware\WIFI_RAM_CODE_MT7922_1.bin",
           "$mtkBuild\firmware\WIFI_MT7961_patch_mcu_1_2_hdr.bin", "$mtkBuild\firmware\WIFI_RAM_CODE_MT7961_1.bin" "$stage\radio\firmware\"
 
+}
+
 'awdl'
 & "$PSScriptRoot\build-awdl.ps1" -MinGW "$repo\third_party\winlibs\mingw64\bin" | Out-Null
 New-Item -ItemType Directory -Force "$stage\awdl" | Out-Null
@@ -63,7 +82,12 @@ New-Item -ItemType Directory -Force "$stage\airdrop" | Out-Null
 Copy-Item "$repo\third_party\winawdl\airdrop\*.py", "$repo\third_party\winawdl\airdrop\LICENSE" "$stage\airdrop\"
 # nekodrop's Apple ID identity for the engine (Contacts Only), hooked in by patch-engine.py.
 Copy-Item "$repo\installer\nekodrop_identity.py" "$stage\airdrop\"
-& python -I "$PSScriptRoot\patch-engine.py" "$stage\airdrop"
+if ($UsbOnly) {
+  & "$usbRoot\scripts\Stage-NativeAirDrop.ps1"
+  Copy-Item "$usbRoot\build\native-airdrop\*.py" "$stage\airdrop\" -Force
+} else {
+  & python -I "$PSScriptRoot\patch-engine.py" "$stage\airdrop"
+}
 if ($LASTEXITCODE -ne 0) { throw 'engine patch failed' }
 # sender.py looks for the Bluetooth beacon script in ..\scripts beside its own folder.
 New-Item -ItemType Directory -Force "$stage\scripts" | Out-Null
@@ -89,6 +113,7 @@ if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$wd\Cargo
   Copy-Item "$wd\target\release\appleid.exe", "$wd\target\i686-pc-windows-msvc\release\appleid-anisette.exe", "$wd\LICENSE" "$stage\appleid\"
 } else { '  (no Rust or no third_party\WirDrop: Apple ID sign-in left out)' }
 
+if (-not $UsbOnly) {
 'driver'
 & "$repo\driver\regproxy\build.ps1" | Out-Null
 New-Item -ItemType Directory -Force "$stage\driver" | Out-Null
@@ -97,6 +122,8 @@ $now = Get-Date
 & $tools.StampInf -f "$stage\driver\winawdl_regproxy.inf" -d * -v "0.1.$(($now - [datetime]'2026-01-01').Days).$($now.Hour * 60 + $now.Minute)" | Out-Null
 & $tools.Inf2Cat "/driver:$stage\driver" /os:10_X64 /uselocaltime | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed ($LASTEXITCODE)" }
+
+}
 
 'Explorer context menu (Windows 11 first level)'
 $shellBuild = "$repo\build\shellext"
@@ -130,6 +157,7 @@ foreach ($f in 'signtool.exe', 'signtool.exe.manifest', 'mssign32.dll', 'wintrus
 # Publish into separate folders first and verify every shared file matches byte-for-byte
 # so package version drift between client and service cannot silently overwrite DLLs.
 $publishArgs = '--self-contained', 'true', '-p:PublishSingleFile=false', '-p:DebugType=none'
+if ($UsbOnly) { $publishArgs += '-p:NekoUsbOnly=true', "-p:Version=$ReleaseVersion" }
 $pubSvc = "$repo\build\publish-service"
 $pubCli = "$repo\build\publish-client"
 $pubLink = "$repo\build\publish-flclash-link"
@@ -197,7 +225,7 @@ if (-not $Offline) {
   if (-not (Test-Path $py)) {
     Invoke-WebRequest "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip" -OutFile $py -UseBasicParsing
   }
-  if (-not (Test-Path $tap)) {
+  if (-not $UsbOnly -and -not (Test-Path $tap)) {
     Invoke-WebRequest "https://build.openvpn.net/downloads/releases/tap-windows-$TapVersion-Win10.exe" -OutFile $tap -UseBasicParsing
   }
 }
@@ -215,8 +243,8 @@ if (Test-Path $py) {
   Add-Content $pth.FullName '..\airdrop'
   & "$PSScriptRoot\stage-quickshare.ps1" -Stage $stage -Downloads $downloads -Offline:$Offline
   & "$PSScriptRoot\stage-huawei.ps1" -Stage $stage -Downloads $downloads -Offline:$Offline
-} else { '  (no Python embeddable: the client falls back to a Python on PATH)' }
-if (Test-Path $tap) {
+} elseif ($UsbOnly) { throw 'USB release requires bundled Python' } else { '  (no Python embeddable: the client falls back to a Python on PATH)' }
+if (-not $UsbOnly -and (Test-Path $tap)) {
   $sig = Get-AuthenticodeSignature $tap
   if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenVPN') {
     throw "tap-windows installer is not validly signed by OpenVPN: $($sig.Status)"
@@ -226,16 +254,31 @@ if (Test-Path $tap) {
 
 'licenses'
 New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
-Copy-Item "$repo\third_party\ForbiddenItlwm\LICENSE" "$stage\licenses\ForbiddenItlwm-GPL-2.0.txt"
-Copy-Item "$repo\third_party\ForbiddenItlwm\iwlwifi-firmware-license" "$stage\licenses\iwlwifi-firmware.txt"
+if (-not $UsbOnly) {
+  Copy-Item "$repo\third_party\ForbiddenItlwm\LICENSE" "$stage\licenses\ForbiddenItlwm-GPL-2.0.txt"
+  Copy-Item "$repo\third_party\ForbiddenItlwm\iwlwifi-firmware-license" "$stage\licenses\iwlwifi-firmware.txt"
+}
 Copy-Item "$repo\third_party\winawdl\LICENSE" "$stage\licenses\winawdl-MIT.txt"
 Copy-Item "$repo\third_party\winawdl\awdl\LICENSE" "$stage\licenses\awdld-GPL-3.0.txt"
 Copy-Item "$repo\third_party\winawdl\airdrop\LICENSE" "$stage\licenses\airdrop-engine-MIT.txt"
 Copy-Item "$repo\LICENSE" "$stage\licenses\nekodrop-GPL-2.0.txt"
-Copy-Item "$rtw89Build\firmware\LICENCE.rtlwifi_firmware.txt" "$stage\licenses\rtlwifi-firmware.txt"
-Copy-Item "$mtBuild\firmware\LICENCE.mediatek" "$stage\licenses\mediatek-firmware.txt"
-Copy-Item "$repo\mtkradio\third_party\connac3\LICENSE" "$stage\licenses\mt7925-connac3-BSD-3-Clause-Clear.txt"
-Copy-Item "$repo\mtradio\LICENSE.mt76" "$stage\licenses\mt76-BSD-3-Clause.txt"
+if (-not $UsbOnly) {
+  Copy-Item "$rtw89Build\firmware\LICENCE.rtlwifi_firmware.txt" "$stage\licenses\rtlwifi-firmware.txt"
+  Copy-Item "$mtBuild\firmware\LICENCE.mediatek" "$stage\licenses\mediatek-firmware.txt"
+  Copy-Item "$repo\mtkradio\third_party\connac3\LICENSE" "$stage\licenses\mt7925-connac3-BSD-3-Clause-Clear.txt"
+  Copy-Item "$repo\mtradio\LICENSE.mt76" "$stage\licenses\mt76-BSD-3-Clause.txt"
+} else {
+  Copy-Item "$usbRoot\third_party\devourer-mt76x2u\LICENSE" "$stage\licenses\mt7612u-devourer.txt"
+  Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\share\libusb\copyright" "$stage\licenses\libusb.txt"
+  $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
+  $openssl = Join-Path $gitRoot 'mingw64\bin'
+  New-Item -ItemType Directory -Force "$stage\openssl" | Out-Null
+  Copy-Item "$openssl\openssl.exe", "$openssl\libcrypto-3-x64.dll", "$openssl\libssl-3-x64.dll", "$openssl\zlib1.dll",
+            "$openssl\libzstd.dll" "$stage\openssl\"
+  Copy-Item "$gitRoot\mingw64\share\licenses\openssl\LICENSE" "$stage\licenses\OpenSSL.txt"
+  & "$stage\openssl\openssl.exe" version
+  if ($LASTEXITCODE -ne 0) { throw 'Bundled OpenSSL could not start' }
+}
 Copy-Item "$repo\third_party\winawdl\deps\wintun\LICENSE.txt" "$stage\licenses\wintun.txt"
 $devourerLicense = @("$repo\third_party\winawdl\upstream\devourer\LICENSE", "$repo\third_party\winawdl\radio\LICENSE") |
   Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -245,7 +288,8 @@ $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\P
           (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)) |
         Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if ($iscc) {
-  & $iscc "$repo\installer\nekodrop.iss" | Out-Null
+  $defines = if ($UsbOnly) { @("/DAppVersion=$ReleaseVersion", '/DUsbOnly=1') } else { @() }
+  & $iscc @defines "$repo\installer\nekodrop.iss" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
   Get-ChildItem "$repo\build\nekodrop-*-setup.exe" | Select-Object Name, Length
 } else {

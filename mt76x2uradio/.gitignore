@@ -1,0 +1,7 @@
+# Build output and the locked devourer build copy are not committed;
+# prepare-devourer.ps1 recreates the devourer copy, build-radio-mt76x2u.ps1 the build.
+/build/
+/third_party/
+# Firmware blobs are redistributable (MediaTek/Ralink licence kept beside them)
+# but large; fetch into firmware/ from linux-firmware (see RESULT.md).
+/firmware/*.bin

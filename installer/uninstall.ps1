@@ -239,6 +239,7 @@ if (-not $isAdmin) {
 $Log = Join-Path $env:ProgramData 'nekodrop-uninstall.log'
 "nekodrop uninstall $(Get-Date -Format s), target $Target" | Set-Content $Log -ErrorAction SilentlyContinue
 $failures = 0
+$UsbOnly = Test-Path -LiteralPath (Join-Path $Target 'mt7612u-usb-only') -PathType Leaf
 
 Try-Step 'Giving the Wi-Fi card back' {
   if (Get-Service $Service -ErrorAction SilentlyContinue) {
@@ -247,6 +248,7 @@ Try-Step 'Giving the Wi-Fi card back' {
     while ((Get-Service $Service).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
   }
   Stop-FromTarget | Out-Null
+  if ($UsbOnly) { return }
   $svc = Join-Path $Target 'NekoDropService.exe'
   if (Test-Path $svc) { & $svc --give-back }
   else {
@@ -264,6 +266,7 @@ Try-Step 'Service' {
   }
 }
 
+if (-not $UsbOnly) {
 Try-Step 'Driver package and certificate' {
   # pnputil's /format xml exists only on newer Windows 11 (24H2 and later): on
   # Windows 10 the cast failed and our packages stayed in the driver store. Then
@@ -289,13 +292,14 @@ Try-Step 'Driver package and certificate' {
     Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item -ErrorAction Stop
   }
 }
+}
 
 Try-Step 'Firewall' {
   Get-NetFirewallRule -Group 'nekodrop AirDrop' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
 }
 
 # The TAP-Windows package can also be in use by another program.
-Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+if (-not $UsbOnly) { Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall } }
 
 Try-Step 'Files' {
   Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue

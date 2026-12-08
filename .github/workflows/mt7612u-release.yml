@@ -1,0 +1,147 @@
+name: MT7612U sync and release
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Publish a new USB build even if upstream is already merged
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mt7612u-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'TanO2003/nekodrop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.merge.outputs.build }}
+      base: ${{ steps.merge.outputs.base }}
+      version: ${{ steps.merge.outputs.version }}
+      revision: ${{ steps.merge.outputs.revision }}
+      upstream: ${{ steps.merge.outputs.upstream }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        name: Merge upstream into a build candidate
+        shell: bash
+        env:
+          REBUILD: ${{ inputs.rebuild }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/prepare-mt7612u-release.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.merge.outputs.build == 'true'
+        with:
+          name: candidate
+          path: candidate.bundle
+          if-no-files-found: error
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+      - name: Check out the exact candidate
+        shell: pwsh
+        env:
+          REVISION: ${{ needs.prepare.outputs.revision }}
+        run: |
+          git fetch ./candidate.bundle refs/heads/mt7612u-candidate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:REVISION) { throw 'Wrong candidate commit' }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not $env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT = 'C:\vcpkg' }
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libusb:x64-windows pkgconf:x64-windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "VCPKG_INSTALLATION_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+          exit $LASTEXITCODE
+      - name: Build USB-only installer
+        shell: pwsh
+        env:
+          BUILD_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          .\scripts\fetch-deps.ps1
+          .\scripts\build-installer.ps1 -UsbOnly -ReleaseVersion $env:BUILD_VERSION
+          $installer = "build\nekodrop-$env:BUILD_VERSION-setup.exe"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'USB installer was not built' }
+          $status = & .\build\stage\NekoDropService.exe --status
+          if ($LASTEXITCODE -or $status -notmatch 'MT7612U') { throw 'Service is not the USB-only build' }
+          $test = Start-Process .\build\stage\nekodrop.exe -ArgumentList '--update-selftest' -WindowStyle Hidden -Wait -PassThru
+          if ($test.ExitCode) { throw "Fork updater self-test exited $($test.ExitCode)" }
+          Get-FileHash -LiteralPath $installer -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mt7612u-installer
+          path: build/nekodrop-${{ needs.prepare.outputs.version }}-setup.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: mt7612u-installer
+          path: dist
+      - name: Publish tested candidate to the fork
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch ./candidate.bundle refs/heads/mt7612u-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$REVISION"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$BASE"
+          asset="dist/nekodrop-${VERSION}-setup.exe"
+          digest=$(sha256sum "$asset" | cut -d ' ' -f1)
+          printf 'MT7612U USB-only Windows build. Requires the USB adapter already bound to WinUSB.\n\nUpstream: %s\n\nBuild commit: %s\n\nSHA-256: `%s`\n\nThe fork installer is unsigned.\n' "$UPSTREAM" "$REVISION" "$digest" > release-notes.md
+          git push origin "$REVISION:refs/heads/main"
+          gh release create "v$VERSION" "$asset" --repo "$GITHUB_REPOSITORY" \
+            --target "$REVISION" --latest --title "nekodrop $VERSION · MT7612U USB" --notes-file release-notes.md

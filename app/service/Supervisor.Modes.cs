@@ -408,6 +408,7 @@ public sealed partial class Supervisor
     /// </summary>
     public string SetManualCard(string hardwareId, string model)
     {
+        if (UsesUsbOnly) return "PCI card selection is disabled in USB mode";
         hardwareId = hardwareId.Trim();
         if (hardwareId == "") model = "";
         else if (CardCatalog.ManualProfile(hardwareId, model) is null) return "this model does not fit this card";

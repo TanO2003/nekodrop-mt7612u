@@ -111,6 +111,7 @@ public sealed partial class Supervisor : IDisposable
     /// </summary>
     NetMode EffectiveMode()
     {
+        if (UsesUsbOnly) return _cfg.Mode == NetMode.Off ? NetMode.Off : NetMode.OnDemand;
         var mode = CardCatalog.EffectiveMode(_cfg.Mode, _caps);
         /* Concurrent mode cannot join this Wi-Fi (#97): Windows keeps the card, AirDrop runs on demand. */
         return mode == NetMode.Concurrent && _fallbackReason != "" ? NetMode.OnDemand : mode;
@@ -123,6 +124,7 @@ public sealed partial class Supervisor : IDisposable
     /// <summary>The experimental options this card acts on, by their setting names in the snapshot.</summary>
     JsonArray SupportedOptions()
     {
+        if (UsesUsbOnly) return new JsonArray();
         var supported = CardCatalog.SupportedOptions(_profile);
         return new JsonArray(Enum.GetValues<RadioOptions>()
             .Where(o => o != RadioOptions.None && supported.HasFlag(o))
@@ -197,6 +199,12 @@ public sealed partial class Supervisor : IDisposable
         try { File.Delete(Path.Combine(ServiceConfig.Folder, "run", "sta.conf")); } catch (Exception) { }
         SayHeader();
         _ = Task.Run(WarnIfAirDropPortsReserved);
+        if (UsesUsbOnly)
+        {
+            if (!_cfg.PausedAfterQuit && EffectiveMode() != NetMode.Off) Start("boot (MT7612U USB)");
+            _ = Task.Run(() => Watchdog(_cts.Token));
+            return;
+        }
         _ = Task.Run(SetTapMetric);
         if (!_cfg.PausedAfterQuit && KernelDriver) Start("boot (kernel driver: Windows keeps Wi-Fi)");
         else if (!_cfg.PausedAfterQuit && EffectiveMode() == NetMode.Concurrent) Start("boot (concurrent mode)");
@@ -356,6 +364,7 @@ public sealed partial class Supervisor : IDisposable
 
     void StopDevices(string why, bool giveBack, int epoch)
     {
+        if (UsesUsbOnly) giveBack = false;
         // Serialized with launches (round 2 #7): a launch in progress sees
         // _wanted false at its next check and returns; then the card goes back.
         _launchGate.Wait();
@@ -371,7 +380,7 @@ public sealed partial class Supervisor : IDisposable
             if (epoch != Volatile.Read(ref _wifiEpoch)) return;
             var sw = Stopwatch.StartNew();
             bool cleanRadio = KillDaemons();
-            bool restored = true;
+            bool restored = !UsesUsbOnly || cleanRadio;
             Say($"timing: radio stopped in {sw.ElapsedMilliseconds} ms (clean={cleanRadio})");
             if (giveBack && epoch == Volatile.Read(ref _wifiEpoch))
             {

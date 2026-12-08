@@ -98,11 +98,14 @@ public sealed class ControlPipe(Supervisor sup)
                     {
                         // For the manual choice: the PCI network controllers and the models a card can be run as.
                         var candidates = new JsonArray();
-                        foreach (var c in Card.Candidates())
-                            candidates.Add(new JsonObject { ["hw"] = c.HardwareId, ["name"] = c.Name, ["recognized"] = c.Recognized });
                         var models = new JsonArray();
-                        foreach (var model in CardCatalog.ManualModels)
-                            models.Add(new JsonObject { ["key"] = model.Key, ["name"] = model.Name, ["vendor"] = model.VendorId });
+                        if (!sup.UsesUsbOnly)
+                        {
+                            foreach (var c in Card.Candidates())
+                                candidates.Add(new JsonObject { ["hw"] = c.HardwareId, ["name"] = c.Name, ["recognized"] = c.Recognized });
+                            foreach (var model in CardCatalog.ManualModels)
+                                models.Add(new JsonObject { ["key"] = model.Key, ["name"] = model.Name, ["vendor"] = model.VendorId });
+                        }
                         await Send(writer, new JsonObject { ["event"] = "cards", ["candidates"] = candidates, ["models"] = models });
                         break;
                     }
