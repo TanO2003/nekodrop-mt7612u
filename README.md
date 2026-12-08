@@ -1,3 +1,17 @@
+# NekoDrop · MT7612U USB 适配版
+
+> 本仓库是 [zheznanohana/nekodrop](https://github.com/zheznanohana/nekodrop) 的独立 fork，不是上游官方发行版。这里的新增适配面向需要用独立 USB 网卡收发 AirDrop 的 Windows 用户。下方保留的功能介绍和兼容性列表来自上游，不代表这些功能都在本 fork 中重新实测过。
+
+- **实测设备**：MediaTek MT7612U USB（`0E8D:7612`，硬件修订 `0100`），使用 WinUSB。已验证 iPhone → Windows 接收图片，以及 Windows → iPhone 发送文件。其他 USB 网卡和硬件修订未在本 fork 验证。
+- **网卡分工**：MT7612U USB 专用于按需 AirDrop；内置网卡继续负责 Wi‑Fi 上网。实测配置使用 Intel AX200 保持现有网络连接，USB 路径不接管该网卡。
+- **下载与说明**：[本 fork 的 MT7612U 发行包](../../releases) · [USB 适配说明](docs/MT7612U-USB.md) · [上游官方发行版](https://github.com/zheznanohana/nekodrop/releases)
+
+> **English:** This independent fork adds experimental MT7612U USB/WinUSB support. Two-way AirDrop was tested with one MT7612U revision; the upstream feature and compatibility lists below are not new test results for this fork.
+
+---
+
+**以下是上游项目介绍。**
+
 <p align="center">
   <img src="app/assets/nekodrop.png" width="128" alt="nekodrop">
 </p>
