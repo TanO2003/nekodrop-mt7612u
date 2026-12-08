@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'TanO2003/nekodrop' && github.ref == 'refs/heads/main'
+    if: github.repository == 'TanO2003/nekodrop-mt7612u' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.merge.outputs.build }}
