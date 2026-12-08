@@ -270,12 +270,12 @@ if (-not $UsbOnly) {
 } else {
   Copy-Item "$usbRoot\third_party\devourer-mt76x2u\LICENSE" "$stage\licenses\mt7612u-devourer.txt"
   Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\share\libusb\copyright" "$stage\licenses\libusb.txt"
-  $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
-  $openssl = Join-Path $gitRoot 'mingw64\bin'
+  $vcpkgInstalled = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
+  $openssl = Join-Path $vcpkgInstalled 'tools\openssl\openssl.exe'
   New-Item -ItemType Directory -Force "$stage\openssl" | Out-Null
-  Copy-Item "$openssl\openssl.exe", "$openssl\libcrypto-3-x64.dll", "$openssl\libssl-3-x64.dll", "$openssl\zlib1.dll",
-            "$openssl\libzstd.dll" "$stage\openssl\"
-  Copy-Item "$gitRoot\mingw64\share\licenses\openssl\LICENSE" "$stage\licenses\OpenSSL.txt"
+  Copy-Item $openssl "$stage\openssl\"
+  Copy-Item "$vcpkgInstalled\bin\libcrypto-*.dll", "$vcpkgInstalled\bin\libssl-*.dll" "$stage\openssl\"
+  Copy-Item "$vcpkgInstalled\share\openssl\copyright" "$stage\licenses\OpenSSL.txt"
   & "$stage\openssl\openssl.exe" version
   if ($LASTEXITCODE -ne 0) { throw 'Bundled OpenSSL could not start' }
 }
