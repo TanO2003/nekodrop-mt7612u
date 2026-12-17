@@ -6,6 +6,7 @@ use nekodrop_core::l10n::L;
 use serde_json::{Value, json};
 #[derive(Clone, Default)]
 pub struct Profile {
+    pub updates_expanded: bool,
     pub general:general::General,
     pub advanced_headers:bool,
     pub network:network::Preferences,

@@ -7,6 +7,7 @@ use nekodrop_core::{
     persistence::{AppPaths, SettingsRepository},
 };
 use std::{f32::consts::TAU, time::Instant};
+mod about;
 mod identity;
 mod general;
 mod forms;

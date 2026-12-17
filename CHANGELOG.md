@@ -1,14 +1,16 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.2.0`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.3.4`**（首个稳定基线为 `v0.1.22`）。
 > - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
 
 ---
 
 ## Unreleased
 
-## v3.3.4 (Preview / 预览版)
+## v3.3.4 (Stable / 稳定版)
+
+> v3.3.4 是首个采用 Rust + GPUI 客户端的稳定版，接替 v3.2.0。已安装同版本预览版的用户无需重装。 / The first stable Rust + GPUI client replaces v3.2.0. The installer is identical to the v3.3.4 preview.
 
 ### 首页与插件 / Home & plugins
 
@@ -16,6 +18,16 @@
 - 传输进度暂时不变时，进度弧仍有轻微明暗变化。弧长只表示真实进度，不再额外显示亮点。 / Transfer arcs gently pulse between progress updates without moving the endpoint or adding a dot.
 - 插件和商店的安装按钮使用主题色和下载图标。卸载、撤销仍用中性色。 / Install buttons use the accent color and a download glyph where space allows. Remove and undo stay neutral.
 - #542：右上角外观按钮改为在标题栏显示当前模式，不再弹出悬浮提示。原机闪退待复测。 / The appearance button shows the current mode inline instead of opening a tooltip. The reported crash still needs confirmation on the affected PC.
+
+### 托盘窗口 / Tray window
+
+- 修复断开外接屏或切换显示器时，桌面可能出现大块透明空窗的问题。托盘的后台窗口保持隐藏，首页和设置仍可正常打开。 / Keep the tray helper hidden when a monitor disconnects or the display layout changes, without suppressing the main window or settings.
+
+### 关于与更新 / About & updates
+
+- 版本卡和官网入口使用随主题变色的猫咪图标。更新选项收进「更新设置」，保留手动检查、自动检查、预览版、下载源和安装包清理。 / The version card and website use the themed cat icon. Manual updates stay up front; expand Update settings for automatic checks, previews, download sources and installer cleanup.
+- 「生成诊断报告」与托盘菜单共用同一套保存流程。需要完整运行日志时，可单独点「抓取日志」。 / Save a diagnostic report using the same action as the tray, or collect logs separately with the installed tool.
+- 新增官网、GitHub Wiki、问题反馈、QQ 群、Telegram、许可证和第三方组件入口。 / Added links to the website, GitHub Wiki, issues, QQ, Telegram, license and third-party credits.
 
 ## v3.3.3 (Preview / 预览版)
 

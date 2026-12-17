@@ -66,7 +66,7 @@
 | **LocalSend** (v2, expérimental) | Android · iOS · macOS · Windows · Linux | App LocalSend requise | Solution de secours LAN universelle avec certificats TLS mutuels, partageant le même radar et la même interface qu'AirDrop (opt-in) |
 | **Relais inter-écosystèmes par règles** (avec diagramme) | Toute paire AirDrop ⇄ OPPO Share ⇄ LocalSend | — | Transforme votre PC Windows en passerelle locale sans configuration : règles unidirectionnelles ou bidirectionnelles par appareil ; seules les sources correspondantes sont acceptées et relayées automatiquement (Quick Share et Huawei Share pas encore inclus) |
 
-## Tout nouveau frontend natif Rust + GPUI (v3.3 Preview)
+## Tout nouveau frontend natif Rust + GPUI (v3.3.4 stable)
 
 À partir de `v3.3.0`, nekodrop **abandonne l'ancien client C# WPF et le runtime .NET** au profit d'un frontend entièrement réécrit en **Rust + GPUI** :
 
@@ -75,7 +75,7 @@
 - **Matériaux Windows Fluent & panneau latéral unifié :** support natif de **Mica / Mica Alt / Acrylic** (respectant la transparence système et le contraste élevé), bascule instantanée Système / Sombre / Clair, réglage en direct du rayon des cartes et thèmes personnalisés. Accueil et Paramètres partagent une fenêtre extensible fluide avec vues Radar / Liste / Grille et mode « Finder ».
 - **Notifications Windows enrichies :** aperçus intégrés pour les photos, miniatures vidéo, titres et couvertures pour les liens Bilibili (`b23.tv`) et YouTube, avec actions directes (accepter, refuser, ouvrir, copier).
 
-> Pour rester sur l'ancienne base C# WPF, gardez `v3.2.0` (canal Stable). La mise à niveau vers `v3.3.x` Preview s'installe par-dessus et conserve tous vos réglages, comptes, historiques et plugins.
+> La version stable actuelle est **v3.3.4**. Installez-la par-dessus la précédente pour conserver vos réglages, comptes, historiques et extensions. L’ancien client WPF reste disponible ici : [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0).
 
 ## Points forts
 
@@ -186,7 +186,7 @@ La prise en charge dépend des tests réels sur Windows. Si vous envisagez d'ach
 > **Avertissement :** L'installation et l'utilisation de nekodrop remplacent ou prennent le contrôle du pilote de votre carte Wi-Fi et de composants réseau du système, ce qui comporte un risque de dysfonctionnement Wi-Fi, de conflit de pilotes ou d'autres problèmes système. **Il est vivement recommandé de créer un point de restauration Windows avant d'installer ou de mettre à jour** (menu Démarrer → « Créer un point de restauration » → activer la protection sur le lecteur système → « Créer ») et de sauvegarder vos données importantes. Ce logiciel est fourni « tel quel », sans garantie d'aucune sorte ; vous l'utilisez à vos propres risques.
 
 1. Prérequis : **Windows 10 2004+ / Windows 11 x64**, une carte Wi-Fi prise en charge, Bluetooth activé.
-2. Téléchargez `nekodrop-<version>-setup.exe` depuis **[Releases](../../../../releases/latest)** ou le site officiel **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** et lancez-le. *(L'installateur Preview `v3.3+` pèse seulement **~19 Mo** et télécharge uniquement le firmware Wi-Fi de votre carte avec contrôle SHA-256 à la première installation. Signé via SignPath — certificat de test actuellement, voir [Politique de signature](../CODE-SIGNING.md) ; si SmartScreen s'affiche, cliquez sur **Informations complémentaires → Exécuter quand même**. Voir [Confidentialité](../PRIVACY.md).)*
+2. Téléchargez `nekodrop-<version>-setup.exe` depuis **[Releases](../../../../releases/latest)** ou le site officiel **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** et lancez-le. *(L'installateur `v3.3+` pèse seulement **~19 Mo** et télécharge uniquement le firmware Wi-Fi de votre carte avec contrôle SHA-256 à la première installation. Signé via SignPath — certificat de test actuellement, voir [Politique de signature](../CODE-SIGNING.md) ; si SmartScreen s'affiche, cliquez sur **Informations complémentaires → Exécuter quand même**. Voir [Confidentialité](../PRIVACY.md).)*
 3. Cliquez sur le chat violet dans la zone de notification et activez **Autoriser la réception**. Sur votre iPhone, réglez AirDrop sur **Tout le monde pendant 10 minutes** (ou connectez votre Apple ID pour **Contacts uniquement**).
 4. Pour activer **OPPO Share**, **Xiaomi Share**, **Quick Share**, **Huawei Share**, **LocalSend** ou les **règles de relais**, ouvrez **Paramètres → Partage et relais**. (À partir de la preview 2.7.4, une nouvelle installation n'inclut qu'AirDrop : activez d'abord le module dans **Paramètres → Plugins** ; les mises à jour conservent vos modules.)
 

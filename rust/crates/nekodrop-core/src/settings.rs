@@ -58,6 +58,7 @@ pub const KNOWN_SETTINGS_KEYS: &[&str] = &[
     "FinderHeight",
     "DefaultDevices",
     "AppleIdOn",
+    "AppleIdPlusOn",
     "AppleIdClientInfo",
     "AppleIdUserAgent",
     "Receive",
@@ -146,6 +147,7 @@ pub struct Settings {
     pub finder_height: f64,
     pub default_devices: Vec<String>,
     pub apple_id_on: bool,
+    pub apple_id_plus_on: bool,
     pub apple_id_client_info: String,
     pub apple_id_user_agent: String,
     /// Who may send to this PC: "everyone" or "contacts".
@@ -219,6 +221,7 @@ impl Default for Settings {
             finder_height: 0.0,
             default_devices: Vec::new(),
             apple_id_on: false,
+            apple_id_plus_on: false,
             apple_id_client_info: String::new(),
             apple_id_user_agent: String::new(),
             receive: "everyone".to_string(),

@@ -66,7 +66,7 @@
 | **LocalSend** (v2, 실험적) | Android · iOS · macOS · Windows · Linux | 상대에 LocalSend 필요 | 상호 TLS 클라이언트 인증서를 지원하는 범용 LAN 폴백, AirDrop과 동일한 레이더 및 전송 UI 공유(기본 꺼짐) |
 | **규칙 기반 크로스 생태계 중계** (흐름도 지원) | AirDrop ⇄ OPPO Share ⇄ LocalSend 모든 조합 | — | Windows PC를 설정 없는 로컬 브리지로 활용: 기기별 단방향/양방향 전달 규칙을 설정하면 일치하는 출처만 자동 수신 및 중계(Quick Share와 Huawei Share는 현재 미지원) |
 
-## 완전히 새로운 Rust + GPUI 네이티브 프론트엔드 (v3.3 Preview)
+## 완전히 새로운 Rust + GPUI 네이티브 프론트엔드 (v3.3.4 안정 버전)
 
 `v3.3.0`부터 nekodrop은 **기존 C# WPF 클라이언트와 .NET 런타임을 완전히 버리고** 데스크톱 프론트엔드를 **Rust + GPUI**로 처음부터 다시 작성했습니다:
 
@@ -75,7 +75,7 @@
 - **Windows Fluent 질감 & 통합 사이드바 UX:** 네이티브 **Mica / Mica Alt / Acrylic** 배경(시스템 투명도·고대비 설정 준수), 시스템/다크/라이트 즉시 전환, 카드 모서리 둥글기 실시간 조절, 테마 팩을 지원합니다. 홈과 설정을 하나의 확장형 사이드바 창으로 통합했고, 레이더 / 리스트 / 그리드 및 「Finder 스타일」 AirDrop 뷰를 제공합니다.
 - **리치 Windows 알림:** 사진 미리보기, 동영상 썸네일 추출, Bilibili(`b23.tv`)·YouTube 링크 제목 및 커버 미리보기를 지원하며 알림에서 바로 수락·거절·열기·복사가 가능합니다.
 
-> 기존 C# WPF 안정 버전을 유지하려면 Stable 채널의 `v3.2.0`을 사용하세요. `v3.3.x` Preview는 덮어쓰기 설치로 모든 설정·계정·기록·플러그인이 그대로 유지됩니다.
+> 현재 안정 버전은 **v3.3.4**입니다. 덮어쓰기 설치 시 설정, 계정, 기록 및 플러그인이 유지됩니다. 이전 WPF 버전은 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0)에서 다운로드할 수 있습니다.
 
 ## 주요 특징
 
@@ -186,7 +186,7 @@
 > **면책 조항:** nekodrop을 설치 및 사용하면 Wi-Fi 카드 드라이버와 시스템 네트워크 구성 요소를 교체하거나 제어하게 되므로 Wi-Fi 오류, 드라이버 충돌 또는 기타 시스템 문제가 발생할 수 있습니다. **설치 또는 업그레이드 전에 Windows 시스템 복원 지점을 만드는 것을 강력히 권장합니다**(시작 메뉴에서 "복원 지점 만들기" 검색 → 시스템 드라이브 보호 활성화 → "만들기" 클릭). 중요한 데이터도 미리 백업하세요. 본 소프트웨어는 어떠한 보증도 없이 "있는 그대로" 제공되며, 사용에 따른 위험과 손실은 사용자 본인이 부담합니다.
 
 1. 요구 사항: **Windows 10 2004+ / Windows 11 x64**, 지원 Wi-Fi 카드, Bluetooth 활성화.
-2. **[Releases](../../../../releases/latest)** 또는 공식 웹사이트 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)**에서 `nekodrop-<version>-setup.exe`를 다운로드해 실행합니다. *(`v3.3+` Preview 설치 파일은 약 **19 MB**이며, 첫 설치 시 내 카드의 Wi-Fi 펌웨어만 SHA-256 검증 후 내려받습니다. SignPath 코드 서명 적용(현재 테스트 인증서, [코드 서명 정책](../CODE-SIGNING.md)); Windows SmartScreen이 표시되면 **추가 정보 → 실행**을 클릭하세요. 자세한 내용은 [개인정보 안내](../PRIVACY.md) 참고)*
+2. **[Releases](../../../../releases/latest)** 또는 공식 웹사이트 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)**에서 `nekodrop-<version>-setup.exe`를 다운로드해 실행합니다. *(`v3.3+` 설치 파일은 약 **19 MB**이며, 첫 설치 시 내 카드의 Wi-Fi 펌웨어만 SHA-256 검증 후 내려받습니다. SignPath 코드 서명 적용(현재 테스트 인증서, [코드 서명 정책](../CODE-SIGNING.md)); Windows SmartScreen이 표시되면 **추가 정보 → 실행**을 클릭하세요. 자세한 내용은 [개인정보 안내](../PRIVACY.md) 참고)*
 3. 시스템 트레이의 보라색 고양이 아이콘을 클릭해 **수신 허용**을 켜고, iPhone AirDrop을 **모든 사람(10분 동안)**으로 설정합니다(또는 Apple ID 로그인으로 **연락처만** 사용).
 4. **OPPO Share**, **Xiaomi Share**, **Quick Share**, **Huawei Share**, **LocalSend**, **중계 규칙**을 쓰려면 **설정 → 공유 및 중계**에서 켜세요. (프리뷰 2.7.4부터 신규 설치는 AirDrop만 포함되므로 먼저 **설정 → 플러그인**에서 해당 모듈을 켜야 합니다. 업데이트 사용자는 기존 설정 유지)
 

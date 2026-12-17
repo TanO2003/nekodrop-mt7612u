@@ -324,7 +324,9 @@ mod tests {
     fn l10n_self_test_and_formatting() {
         let (langs, count) = L::self_test().expect("all 9 locales valid");
         assert_eq!(langs, 9);
-        assert_eq!(count, 832);
+        assert_eq!(count, 869);
+        assert_eq!(L::t_for("zh", "about.capture"), "抓取日志");
+        assert_eq!(L::t_for("en", "about.updates"), "Update settings");
 
         assert_eq!(L::t_for("en", "verb"), "Send with nekodrop");
         assert_eq!(L::t_for("zh", "verb"), "用 nekodrop 发送");

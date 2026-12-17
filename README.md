@@ -80,7 +80,7 @@
 | **LocalSend**（v2，实验性） | Android · iOS · macOS · Windows · Linux | 需对端安装 LocalSend | 同局域网全平台兜底，支持双向 TLS 客户端证书，与 AirDrop 共用同一套雷达与发送界面（默认关闭） |
 | **跨生态规则中继**（可视化流向图） | AirDrop ⇄ OPPO 互传 ⇄ LocalSend 任意组合 | — | 将 Windows 电脑作为本地零配置桥接中转站：按设备配置单向/双向转发规则，仅规则内来源自动接收并无缝转发（Quick Share 与华为分享暂不参与中继） |
 
-## 全新 Rust + GPUI 原生前端（v3.3 预览版）
+## 全新 Rust + GPUI 原生前端（v3.3.4 稳定版）
 
 从 `v3.3.0` 起，nekodrop **告别了旧版 C# WPF 与 .NET 运行时**，整套桌面前端用 **Rust + GPUI** 从零重写：
 
@@ -89,7 +89,7 @@
 - **Windows Fluent 质感 & 一体化侧栏交互**：原生支持 **Mica / Mica Alt / Acrylic** 磨砂与云母背景（尊重系统透明与高对比度设置），支持跟随系统 / 深色 / 浅色一键切换、卡片圆角实时调节与自定义主题包；首页与设置合二为一，侧栏展开时自动靠边避让任务栏，带非线性过渡动效，并提供雷达 / 列表 / 网格与「完全模仿访达」视图。
 - **富媒体系统通知**：接收图片直接出图、视频自动提取封面，B 站（含 `b23.tv`）与 YouTube 链接自动抓取标题与封面，在通知栏内即可一键接受、拒绝、打开或复制。
 
-> 稳定版通道仍保留 `v3.2.0`（C# WPF 基线）；升级至 `v3.3.x` 预览版直接覆盖安装即可，原有设置、账号、历史记录与插件自动保留。
+> 当前稳定版为 **v3.3.4**。直接覆盖安装即可保留设置、账号、历史记录和插件。旧版 WPF 客户端仍可从 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0) 下载。
 
 ## 核心亮点
 
@@ -206,7 +206,7 @@
 > **免责声明**：安装和使用 nekodrop 涉及替换或接管无线网卡驱动及系统网络组件，存在导致 Wi-Fi 异常、驱动冲突或其他系统问题的风险。**强烈建议在安装或升级前先创建 Windows 系统还原点**（开始菜单搜索「创建还原点」→ 为系统盘启用保护 → 点击「创建」），并妥善备份重要数据。本软件按「现状」提供，不作任何明示或暗示担保，使用风险与损失需自行承担。
 
 1. 确认环境：**Windows 10 2004+ / Windows 11 x64**、受支持的无线网卡、打开蓝牙。
-2. 从 **[Releases](../../releases/latest)** 或官方主页 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** 下载 `nekodrop-<版本>-setup.exe` 并运行（`v3.3+` 预览版安装包仅约 **19 MB**，首次安装会按本机网卡联网拉取对应 Wi-Fi 固件并校验 SHA-256；安装包由 SignPath 签名，目前用的还是测试证书，见[代码签名政策](docs/CODE-SIGNING.md)；若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可；所有二进制均由本开源仓库构建，详见[隐私说明](docs/PRIVACY.md)）。
+2. 从 **[Releases](../../releases/latest)** 或官方主页 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** 下载 `nekodrop-<版本>-setup.exe` 并运行（`v3.3+` 安装包仅约 **19 MB**，首次安装会按本机网卡联网拉取对应 Wi-Fi 固件并校验 SHA-256；安装包由 SignPath 签名，目前用的还是测试证书，见[代码签名政策](docs/CODE-SIGNING.md)；若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可；所有二进制均由本开源仓库构建，详见[隐私说明](docs/PRIVACY.md)）。
 3. 点击系统托盘里的紫色小猫，打开 **允许接收**；iPhone 隔空投送设为 **所有人（10 分钟）**（或登录 Apple ID 开启「仅限联系人」）。
 4. 如需使用 **OPPO 互传**、**小米互传**、**Quick Share**、**华为分享**、**LocalSend** 或 **跨生态中继**，在 **设置 → 互传与中继** 中按需开启即可。（预览版 2.7.4 起全新安装只带 AirDrop，先在 **设置 → 插件** 里打开对应模块；升级的用户原有功能都保留。）
 

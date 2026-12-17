@@ -9,6 +9,9 @@ use nekodrop_win_shell::{
 use serde_json::json;
 use std::{sync::mpsc, time::Duration};
 
+#[cfg(windows)]
+mod anchor;
+
 // GPUI on Windows posts WM_QUIT when its last HWND disappears.
 struct Anchor;
 impl Render for Anchor {
@@ -94,6 +97,27 @@ pub(super) fn snapshot(s: &Settings, state: &Snapshot) -> ShellUiSnapshot {
         ..Default::default()
     }
 }
+fn open_anchor(cx: &mut App) -> Result<WindowHandle<Anchor>, String> {
+    let bounds = Bounds::centered(None, size(px(4.), px(4.)), cx);
+    cx.open_window(
+        WindowOptions {
+            show: false,
+            focus: false,
+            kind: WindowKind::PopUp,
+            titlebar: None,
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        },
+        |win, cx| {
+            #[cfg(windows)]
+            if !anchor::protect(placement::handle(win) as _) {
+                eprintln!("Could not protect the hidden tray window");
+            }
+            cx.new(|_| Anchor)
+        },
+    ).map_err(|e| e.to_string())
+}
+
 pub fn start(
     base: &Ui,
     cx: &mut App,
@@ -124,20 +148,9 @@ pub fn start(
         },
         true,
     )?;
-    let bounds = Bounds::centered(None, size(px(4.), px(4.)), cx);
-    if let Err(e) = cx.open_window(
-        WindowOptions {
-            show: false,
-            focus: false,
-            kind: WindowKind::PopUp,
-            titlebar: None,
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..Default::default()
-        },
-        |_, cx| cx.new(|_| Anchor),
-    ) {
+    if let Err(e) = open_anchor(cx) {
         host.stop();
-        return Err(e.to_string());
+        return Err(e);
     }
     let ui = base.clone();
     cx.spawn(async move |cx| drive(cx, ui, l, settings, repo, host, rx).await)

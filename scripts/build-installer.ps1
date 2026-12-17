@@ -106,6 +106,24 @@ if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$wd\Cargo
   } finally { Pop-Location }
   New-Item -ItemType Directory -Force "$stage\appleid" | Out-Null
   Copy-Item "$wd\target\release\appleid.exe", "$wd\target\i686-pc-windows-msvc\release\appleid-anisette.exe", "$wd\LICENSE" "$stage\appleid\"
+  # Optional Apple ID Plus helper: same pinned WirDrop source, WebView2 FIDO,
+  # standard SMS/device-code fallback and the Windows iCloud 15 client profile;
+  # installed but off by default.
+  $plus = "$repo\build\appleid-plus"
+  if (Test-Path $plus) { Remove-Item -Recurse -Force $plus }
+  & python -I "$PSScriptRoot\prepare-appleid-plus.py" $wd $plus
+  if ($LASTEXITCODE -ne 0) { throw 'appleid plus prepare failed' }
+  Push-Location $plus
+  try {
+    cargo test --release --ignore-rust-version -q --manifest-path "$plus\crates\appleid\Cargo.toml"
+    if ($LASTEXITCODE -ne 0) { throw 'appleid plus tests failed' }
+    cargo build --release --ignore-rust-version -q --manifest-path "$plus\crates\appleid\Cargo.toml"
+    if ($LASTEXITCODE -ne 0) { throw 'appleid plus build failed' }
+    cargo build --release --ignore-rust-version -q --manifest-path "$plus\crates\appleid-anisette\Cargo.toml" --target i686-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { throw 'appleid plus anisette build failed' }
+  } finally { Pop-Location }
+  New-Item -ItemType Directory -Force "$stage\appleid-plus" | Out-Null
+  Copy-Item "$plus\crates\appleid\target\release\appleid-plus.exe", "$plus\crates\appleid-anisette\target\i686-pc-windows-msvc\release\appleid-anisette.exe", "$wd\LICENSE" "$stage\appleid-plus\"
 } else { '  (no Rust or no third_party\WirDrop: Apple ID sign-in left out)' }
 
 'driver'

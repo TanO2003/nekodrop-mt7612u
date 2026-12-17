@@ -939,6 +939,8 @@ public static class L
         ["store.item.mta.hint"] = ("和 OPPO、一加、真我手机互传（实验性）。", "Share with OPPO, OnePlus and realme phones (experimental)."),
         ["store.item.appleid"] = ("Apple ID", "Apple ID"),
         ["store.item.appleid.hint"] = ("让 AirDrop 的“仅限联系人”能找到这台电脑。属于 AirDrop 核心。", "Lets AirDrop's Contacts Only find this PC. Part of the AirDrop core."),
+        ["store.item.appleidplus"] = ("Apple ID Plus", "Apple ID Plus"),
+        ["store.item.appleidplus.hint"] = ("以 iCloud 15 客户端身份申请 AirDrop 证书，支持 WebView 安全密钥验证。默认关闭，现有 Apple ID 登录不变。", "Request an AirDrop certificate as an iCloud 15 client, with WebView security-key verification. Off by default; existing Apple ID sign-in stays unchanged."),
         ["store.item.xiaomiaccount"] = ("小米账号", "Xiaomi account"),
         ["store.item.xiaomiaccount.hint"] = ("小米互传发送时用它发现和连接你的手机。", "Xiaomi Share uses it to find and connect to your phones."),
         ["store.item.relay"] = ("协议间转发", "Relay between protocols"),

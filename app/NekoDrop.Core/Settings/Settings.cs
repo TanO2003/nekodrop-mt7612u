@@ -57,6 +57,8 @@ public sealed class Settings
     public bool Discoverable { get; set; } = true;
     /// <summary>"auto" (follow Windows), "zh" or "en".</summary>
     public string Language { get; set; } = "auto";
+    /// <summary>Account provider: standard appleid.exe unless the user enables the built-in Apple ID Plus helper.</summary>
+    public bool AppleIdPlusOn { get; set; }
     /// <summary>The AirDrop receiver's mDNS instance name, kept so engine restarts stay one device.</summary>
     public string ServiceId { get; set; } = "";
     /// <summary>Look for a newer release now and then (never installs on its own).</summary>

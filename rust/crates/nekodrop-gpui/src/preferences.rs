@@ -264,29 +264,22 @@ impl Ui {
             5 => return self.store(cx),
             6 => return self.hardware_page(cx),
             7 => {
-                let release = self.state.update_tag.clone();
-                let mut top=16.;
-                let mut about=forms::Group::new();
-                let status=if self.state.update_status.is_empty(){"Windows 10 / 11  ·  x64".into()}else{self.state.update_status.clone()};
-                let h=forms::height(cx,&status,268.);
-                about.append(60.+h,div()
-                    .child(radar::disc(52.,40.,20.,TINT)).child(radar::mark(52.,40.,TEAL))
-                    .child(strong(txt(84.,28.,252.,format!("nekodrop  {}",nekodrop_core::APP_VERSION),15.,INK)))
-                    .child(forms::note(84.,44.,268.,h,status))
-                    .child(click(button(360.,24.,160.,32.,L::t(if release.is_some(){"update.now"}else{"store.checkUpdates"}),release.is_some()),
-                        930,cx,move|s,_,_|s.dispatch(live::Action::Update(release.clone())))));
-                list=about.place(list,&mut top);
-                let mut checks=forms::Group::new();
+                let mut top = 16.;
+                list = self.about_header(list, &mut top, cx);
+                let mut checks = self.update_heading(cx);
+                if !self.prefs.updates_expanded {
+                    list = checks.place(list, &mut top);
+                    return self.about_support(list, &mut top, cx);
+                }
                 for (i,key,hint) in [(7,"set.checkUpdates",L::t("set.updates.hint")),(8,"set.previewUpdates",String::new())]{
                     let cy=checks.row(cx,L::t(key),hint,40.,false);
                     checks.child(self.switch(i,cy-10.,cx));
                 }
-                list=checks.place(list,&mut top);
-                let mut install=forms::Group::new();
-                let source_y=top+install.row(cx,L::t("set.updateSource"),L::t("set.updateSourceHint"),160.,false)-16.;
-                let cy=install.row(cx,L::t("set.deleteInstaller"),L::t("set.deleteInstallerHint"),40.,false);
-                install.child(self.switch(9,cy-10.,cx));
-                list=install.place(list,&mut top).h(px(top+12.));
+                let source_y = top + checks.row(cx, L::t("set.updateSource"), L::t("set.updateSourceHint"), 160., false) - 16.;
+                let cy = checks.row(cx, L::t("set.deleteInstaller"), L::t("set.deleteInstallerHint"), 40., false);
+                checks.child(self.switch(9, cy - 10., cx));
+                list = checks.place(list, &mut top);
+                list = self.about_support(list, &mut top, cx);
                 // 更新下载源（同 WPF UpdateSourceBox）：auto / github / mirrors。
                 // Snapshot has no update_source field, so the draft reads the
                 // saved value from settings.json (same as RelayDraft::load).

@@ -37,6 +37,7 @@ impl Modules {
     pub const VIEW_RADAR: &'static str = "radar";
     pub const VIEW_LIST: &'static str = "list";
     pub const VIEW_GRID: &'static str = "grid";
+    pub const APPLE_ID_PLUS: &'static str = "appleidplus";
 
     /// Device views in the UI switch's order.
     pub const VIEWS: &'static [&'static str] =
@@ -57,6 +58,7 @@ impl Modules {
         Self::VIEW_RADAR,
         Self::VIEW_LIST,
         Self::VIEW_GRID,
+        Self::APPLE_ID_PLUS,
     ];
 }
 
@@ -176,6 +178,9 @@ impl EnabledModules {
         }
         if !self.has(Modules::THEMES) {
             settings.accent.clear();
+        }
+        if !self.has(Modules::APPLE_ID_PLUS) {
+            settings.apple_id_plus_on = false;
         }
         settings.device_view = self.resolve_view(Some(&settings.device_view)).to_string();
     }
@@ -751,7 +756,7 @@ mod tests {
 
     #[test]
     fn modules_constants_and_unmanaged_default() {
-        assert_eq!(Modules::ALL.len(), 13);
+        assert_eq!(Modules::ALL.len(), 14);
         assert_eq!(Modules::VIEWS, &["radar", "list", "grid"]);
 
         let dir = test_dir("missing-file");
@@ -794,12 +799,14 @@ mod tests {
             quick_share_on: true,
             huawei_share_on: true,
             finder_look: true,
+            apple_id_plus_on: true,
             ..Settings::default()
         };
         loaded.apply_to_settings(&mut settings);
         assert!(settings.quick_share_on);
         assert!(!settings.huawei_share_on);
         assert!(!settings.finder_look);
+        assert!(!settings.apple_id_plus_on);
 
         // Corrupt JSON falls back to unmanaged (everything enabled).
         fs::write(&path, "{ not valid json").unwrap();

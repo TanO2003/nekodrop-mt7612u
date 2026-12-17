@@ -89,6 +89,7 @@ nekodrop 是在其他开源项目的基础上做的。这里写清楚哪些是**
 | [victorlpgazolli/open_share_me](https://github.com/victorlpgazolli/open_share_me) | 小米 MiDrop / ShareMe 的二维码配对、旧版 DH/DES 控制消息和 HTTP/1.0 文件清单格式；用 C# 重新实现，没有复制代码 |
 | [est/mtapy](https://github.com/est/mtapy) | MTA v1 的 BLE 服务/特征身份，以及双向发现仍缺少的协议部分 |
 | [ndpyzwy-0w0/DropBridge](https://github.com/ndpyzwy-0w0/DropBridge) | 交互体验参考：系统通知大图预览 + 一键复制剪贴板（Bitmap + FileDrop 双格式复制与目录边界校验）以及 HEIC / Live Photo 自动伴生 JPG 副本 |
+| [Ray-lea/Argus](https://github.com/Ray-lea/Argus) | GPUI 前端的实现方式与功能布局，尤其是导航切换、悬停动效，以及「关于与更新」页中版本信息、项目链接和支持工具的分组方式 |
 
 ### nekodrop 自己写的部分
 

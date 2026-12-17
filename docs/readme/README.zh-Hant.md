@@ -66,7 +66,7 @@
 | **LocalSend**（v2，實驗性） | Android · iOS · macOS · Windows · Linux | 需對端安裝 LocalSend | 同區域網路全平台備援，支援雙向 TLS 用戶端憑證，與 AirDrop 共用同一套雷達與傳送介面（預設關閉） |
 | **跨生態規則中繼**（視覺化流向圖） | AirDrop ⇄ OPPO 互傳 ⇄ LocalSend 任意組合 | — | 將 Windows 電腦作為本機零設定橋接中繼站：依裝置設定單向/雙向轉發規則，僅規則內來源自動接收並無縫轉發（Quick Share 與華為分享暫不參與中繼） |
 
-## 全新 Rust + GPUI 原生前端（v3.3 預覽版）
+## 全新 Rust + GPUI 原生前端（v3.3.4 穩定版）
 
 自 `v3.3.0` 起，nekodrop **告別了舊版 C# WPF 與 .NET 執行環境**，整套桌面前端以 **Rust + GPUI** 從零重寫：
 
@@ -75,7 +75,7 @@
 - **Windows Fluent 質感與一體化側欄互動**：原生支援 **Mica / Mica Alt / Acrylic** 磨砂與雲母背景（尊重系統透明與高對比設定），支援跟隨系統 / 深色 / 淺色一鍵切換、卡片圓角即時調節與自訂主題包；首頁與設定合而為一，側欄展開自動靠邊避讓工作列並帶非線性過渡動效，提供雷達 / 清單 / 格狀與「完全模仿 Finder」檢視。
 - **富媒體系統通知**：接收照片直接顯示預覽、影片自動擷取封面，B 站（含 `b23.tv`）與 YouTube 連結自動抓取標題與封面，在通知欄內即可一鍵接受、拒絕、開啟或複製。
 
-> 穩定版通道仍保留 `v3.2.0`（C# WPF 基線）；升級至 `v3.3.x` 預覽版直接覆蓋安裝即可，原有設定、帳號、歷史紀錄與外掛都會保留。
+> 目前穩定版為 **v3.3.4**。直接覆蓋安裝即可保留設定、帳號、歷史紀錄與外掛。舊版 WPF 用戶端仍可從 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0) 下載。
 
 ## 核心亮點
 
@@ -186,7 +186,7 @@
 > **免責聲明**：安裝與使用 nekodrop 涉及替換或接管無線網卡驅動與系統網路元件，存在導致 Wi-Fi 異常、驅動衝突或其他系統問題的風險。**強烈建議在安裝或升級前先建立 Windows 系統還原點**（開始功能表搜尋「建立還原點」→ 為系統磁碟啟用保護 → 點選「建立」），並妥善備份重要資料。本軟體依「現狀」提供，不作任何明示或暗示擔保，使用風險與損失需自行承擔。
 
 1. 確認環境：**Windows 10 2004+ / Windows 11 x64**、受支援的無線網卡、開啟藍牙。
-2. 從 **[Releases](../../../../releases/latest)** 或官方主頁 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** 下載 `nekodrop-<版本>-setup.exe` 並執行（`v3.3+` 預覽版安裝檔僅約 **19 MB**，首次安裝會依本機網卡聯網下載對應 Wi-Fi 韌體並驗證 SHA-256；安裝程式由 SignPath 簽章，目前為測試憑證，見[程式碼簽章政策](../CODE-SIGNING.md)；若 Windows SmartScreen 跳出提示，點選「其他資訊 → 仍要執行」即可；詳見[隱私說明](../PRIVACY.md)）。
+2. 從 **[Releases](../../../../releases/latest)** 或官方主頁 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** 下載 `nekodrop-<版本>-setup.exe` 並執行（`v3.3+` 安裝檔僅約 **19 MB**，首次安裝會依本機網卡聯網下載對應 Wi-Fi 韌體並驗證 SHA-256；安裝程式由 SignPath 簽章，目前為測試憑證，見[程式碼簽章政策](../CODE-SIGNING.md)；若 Windows SmartScreen 跳出提示，點選「其他資訊 → 仍要執行」即可；詳見[隱私說明](../PRIVACY.md)）。
 3. 點選系統匣裡的紫色小貓，開啟 **允許接收**；iPhone AirDrop 設為 **所有人（10 分鐘）**（或登入 Apple ID 開啟「只限聯絡人」）。
 4. 如需使用 **OPPO 互傳**、**小米互傳**、**Quick Share**、**華為分享**、**LocalSend** 或 **跨生態中繼**，在 **設定 → 互傳與中繼** 中按需開啟即可。（預覽版 2.7.4 起全新安裝只帶 AirDrop，需先在 **設定 → 外掛** 開啟對應模組；升級使用者會保留原有功能。）
 

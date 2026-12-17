@@ -101,7 +101,8 @@ fn official() -> &'static [Value] {
             "localsend",
             "mta",
             "relay",
-            "clash"
+            "clash",
+            "appleidplus"
         )
     })
 }

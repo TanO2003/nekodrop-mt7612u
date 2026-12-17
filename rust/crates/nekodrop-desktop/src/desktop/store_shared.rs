@@ -1,7 +1,7 @@
 use super::*;
 use nekodrop_contracts::plugin_manifest::{permissions, PluginManifest};
 use nekodrop_core::{
-    modules::ModuleSettingsStore,
+    modules::{load_enabled_modules, ModuleSettingsStore, Modules},
     plugin_host::PluginHost,
     plugin_installer::PluginInstaller,
     store::{StoreCatalog, StoreEntry, ThemeEntry},
@@ -225,6 +225,13 @@ impl Desktop {
             | "set_builtin_modules" => {
                 let tmp = tempfile::tempdir().map_err(err)?;
                 let mut ids = Vec::new();
+                let before_plus = if cmd == "set_builtin_modules" {
+                    let path = self.core.paths().plugins.with_file_name("modules.json");
+                    Some(load_enabled_modules(&path).has(Modules::APPLE_ID_PLUS))
+                } else {
+                    None
+                };
+                let mut plus_after = None;
                 let args = match cmd {
                     "install_store_plugin" => {
                         let entry = find_package(self, &a["entry"])?;
@@ -267,6 +274,11 @@ impl Desktop {
                     "set_builtin_modules" => {
                         let modules: Vec<String> =
                             serde_json::from_value(a["modules"].clone()).map_err(err)?;
+                        plus_after = Some(
+                            modules
+                                .iter()
+                                .any(|m| m.eq_ignore_ascii_case(Modules::APPLE_ID_PLUS)),
+                        );
                         vec!["modules".into(), modules.join(",")]
                     }
                     _ => {
@@ -287,6 +299,13 @@ impl Desktop {
                     self.core.reload_plugins();
                 }
                 drop(change);
+                if let (Some(before), Some(after)) = (before_plus, plus_after) {
+                    if before != after {
+                        self.core
+                            .update_settings(&json!({ "AppleIdPlusOn": after }))
+                            .map_err(err)?;
+                    }
+                }
                 Ok(json!(message))
             }
             _ => Err("unknown store command".into()),

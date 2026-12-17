@@ -355,21 +355,24 @@ function Select-BlockingNekoDropFirewallRules($rules, [string]$installDir) {
 # modules.json only says which are on. The client's --plugin-selftest checks that
 # this list matches Modules.All and app/client/modules/*/plugin.json.
 $NekoModules = @('quickshare', 'huaweishare', 'xiaomi', 'localsend', 'mta', 'relay', 'clash',
-                 'themes', 'dragfloat', 'finder', 'radar', 'list', 'grid')
+                 'themes', 'dragfloat', 'finder', 'radar', 'list', 'grid', 'appleidplus')
 
 # Setup's -Modules auto: what an update keeps on. Nobody loses a part they had:
 # an install from before modules (no modules.json) keeps everything; one with
 # modules.json keeps exactly what it lists; only a new install starts with AirDrop.
 function Get-AutoModules([string]$Dir) {
+  # Apple ID Plus is new and opt-in: old installs keep everything they had,
+  # but do not gain it automatically.
+  $legacy = @($NekoModules | Where-Object { $_ -ne 'appleidplus' }) -join ','
   $current = Join-Path $Dir 'modules.json'
   if (Test-Path -LiteralPath $current) {
     try {
       $list = @((Get-Content -LiteralPath $current -Raw | ConvertFrom-Json).modules | Where-Object { $_ })
       return [pscustomobject]@{ Spec = ($list -join ','); Why = 'kept from the current install' }
-    } catch { return [pscustomobject]@{ Spec = '*'; Why = 'modules.json unreadable, all kept on' } }
+    } catch { return [pscustomobject]@{ Spec = $legacy; Why = 'modules.json unreadable, existing parts kept on' } }
   }
   if (Test-Path -LiteralPath (Join-Path $Dir 'nekodrop.exe')) {
-    return [pscustomobject]@{ Spec = '*'; Why = 'earlier install from before modules, all kept on' }
+    return [pscustomobject]@{ Spec = $legacy; Why = 'earlier install from before modules, existing parts kept on' }
   }
   return [pscustomobject]@{ Spec = ''; Why = 'new install, AirDrop only (more in the plugin store)' }
 }
@@ -913,13 +916,14 @@ if ($SelfTest) {
   New-Item -ItemType Directory -Force $autoDir | Out-Null
   try {
     if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne 'radar') { $fail += 'auto: new install is not AirDrop only' }
+    $legacy = @($NekoModules | Where-Object { $_ -ne 'appleidplus' }) -join ','
     Set-Content -LiteralPath (Join-Path $autoDir 'nekodrop.exe') 'x'
     $mods = Resolve-NekoModules (Get-AutoModules $autoDir).Spec
-    if ($mods.Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: an install from before modules lost parts' }
+    if (($mods.Chosen -join ',') -ne $legacy) { $fail += 'auto: an install from before modules lost parts' }
     [IO.File]::WriteAllText((Join-Path $autoDir 'modules.json'), '{"modules":["quickshare","clash","list"]}')
     if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne 'quickshare,clash,list') { $fail += 'auto: modules.json not kept' }
     [IO.File]::WriteAllText((Join-Path $autoDir 'modules.json'), '{not json')
-    if ((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: unreadable modules.json lost parts' }
+    if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne $legacy) { $fail += 'auto: unreadable modules.json lost parts' }
   } finally { Remove-Item -LiteralPath $autoDir -Recurse -Force -ErrorAction SilentlyContinue }
   $imageDir = Join-Path ([IO.Path]::GetTempPath()) ("nekodrop-image-test-" + [Guid]::NewGuid().ToString('N'))
   $lock = $null
