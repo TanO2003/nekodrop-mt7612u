@@ -8,7 +8,7 @@
 #   winlibs MinGW   GCC for awdld
 #   WDK (NuGet)     UMDF headers and tools, only when no WDK is installed
 # Pinned to the versions nekodrop is tested with; the downloads are checked by SHA-256.
-param([switch]$Rtw89Only)
+param([switch]$Rtw89Only, [switch]$UsbOnly)
 
 $ErrorActionPreference = 'Stop'
 $tp = Join-Path (Split-Path $PSScriptRoot -Parent) 'third_party'
@@ -55,7 +55,9 @@ if ($Rtw89Only) {
 
 Get-Repo winawdl https://github.com/raph559/winawdl.git 0db7031589dc2bca03c0893db341176376962047
 Get-Repo 'winawdl\upstream\devourer' https://github.com/xiaoyueRX/devourer.git 5392cec53545c352c12bdf42880c4941c844d592
-Get-Repo ForbiddenItlwm https://github.com/retropineaple/ForbiddenItlwm.git 96ff71e0211789239f6fbf6b64ac8e7fd22b41aa
+if (!$UsbOnly) {
+  Get-Repo ForbiddenItlwm https://github.com/retropineaple/ForbiddenItlwm.git 96ff71e0211789239f6fbf6b64ac8e7fd22b41aa
+}
 Get-Repo WirDrop https://github.com/JungyoKim/WirDrop.git 7c5308ca7fb9ee3d375e4c4ca93f7f9d6a7542a6
 Get-Repo quickshare-cli https://github.com/adityatelange/quickshare-cli-py.git 891c73b88720587470cec602bfe5a9cc321ef25a
 Get-Repo androp https://github.com/TakeruF/androp.git e16323d9adfc14af0683b5e8f602a14760516e45
@@ -63,6 +65,7 @@ Get-Repo androp https://github.com/TakeruF/androp.git e16323d9adfc14af0683b5e8f6
 # Bz-hr firmware for the AX203 on Arrow Lake (8086:7740), which ForbiddenItlwm
 # does not carry: iwlwifi-bz-b0-hr-b0-100 (core 97, the newest for this RF; the
 # file's "100" is the packaging version) from linux-firmware (Intel licence).
+if (!$UsbOnly) {
 $fwDir = Join-Path $tp 'firmware'
 New-Item -ItemType Directory -Force $fwDir | Out-Null
 Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwlwifi/iwlwifi-bz-b0-hr-b0-100.ucode" `
@@ -159,6 +162,7 @@ foreach ($f in @(@('intel/iwlwifi/iwlwifi-gl-c0-fm-c0-100.ucode', 'F8CC54927AE55
 "linux-firmware (Intel BE200/BE201) @ $($lfw.Substring(0, 7))"
 
 # Wintun for awdld: winawdl's script checks its SHA-256 and WireGuard's signature.
+}
 if (-not (Test-Path "$tp\winawdl\deps\wintun\wintun.dll")) {
   & "$tp\winawdl\scripts\fetch-wintun.ps1"
 }

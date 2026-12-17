@@ -188,7 +188,8 @@ impl SupervisorInner {
         }
         if !radio
             || self.state == RadioState::On && !awdl
-            || self.state == RadioState::Starting && age(now, self.started_at) > seconds(150)
+            || self.state == RadioState::Starting && age(now, self.started_at) > seconds(
+                if self.active_profile.as_ref().is_some_and(|p| p.chip == crate::card_catalog::ChipKind::Mt7612Usb) { 150 } else { 60 })
         {
             self.fault(
                 if !radio {
@@ -606,7 +607,9 @@ impl Supervisor {
             need && radio
                 && !awdl
                 && (s.state == RadioState::On
-                    || s.state == RadioState::Starting && age(now, s.started_at) >= seconds(150))
+                    || s.state == RadioState::Starting
+                        && !s.active_profile.as_ref().is_some_and(|p| p.chip == crate::card_catalog::ChipKind::Mt7612Usb)
+                        && age(now, s.started_at) >= seconds(10))
                 && s.rt.switch.is_none()
                 && !s.rt.retained
                 && s.rt.retry_at.is_none()

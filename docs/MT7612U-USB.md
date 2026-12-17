@@ -19,42 +19,24 @@ stay on its network while AirDrop runs — for example an Intel AX200 kept on an
 which drops that connection, so the MT7612U does AirDrop and the AX200 is never
 touched.
 
-## How it differs from the normal (PCI) path
+## Rust and GPUI releases (3.x)
 
-Every other nekodrop radio drives a **PCI** card through the UMDF register proxy
-(`driver/regproxy`, a mapped PCI BAR) and NekoDrop's service *takes* that card
-from Windows. The MT7612U is a **USB** device, so it uses a separate, self
-contained path:
+The unified Rust service enumerates only the USB bus for its radio and
+requires a started WinUSB device with VID 0E8D and PID 7612. It does not
+switch an adapter's driver. With the dongle absent, no PCI card is used
+as a fallback. The installer does not install a proxy driver or TAP.
 
-- a new user-mode radio daemon, `radio\nekodrop-radio-mt76x2u.exe`
-  (`mt76x2uradio/`), owns the MT7612U through **WinUSB / libusb** (OpenIPC
-  devourer's `mt7612u` backend) and speaks nekodrop's **radio link v3** over the
-  named pipe `\\.\pipe\winawdl-radio` — the same protocol awdld already uses, so
-  awdld, the AirDrop engine and the client are unchanged;
-- when the setting is on, the service runs a dedicated launch
-  (`Supervisor.LaunchMt76x2uUsbLocked`) that **never** calls `Card.Find`,
-  `TakeCard`, the register proxy, the kernel driver, `EnsureTapMac` or the Wi-Fi
-  station. No PCI card is enumerated, bound or taken, so a built-in AX200 keeps
-  its connection.
+The MT7612U radio speaks radio link v3 to awdld. The service launches
+it with 20 MHz bandwidth, disables HE80, and waits up to 150 seconds
+for firmware initialization. Automatic channel selection uses channel 6.
+Use the service's PinChannel setting to keep channel 44 or 149 instead.
+The old Mt76x2uUsb toggle and Mt76x2uChannel setting applied only to 2.x.
+The radio accepts a quit command on stdin and watches the service PID.
 
-AirDrop runs **on demand** (the USB radio has no Wi-Fi station of its own). The
-installer, diagnostic report and restore scripts are unchanged — this path owns
-no PCI card, so there is nothing for them to give back.
-
-## Turning it on
-
-For a development service build, the USB path defaults to off. Two settings in
-`%ProgramData%\nekodrop\service.json`:
-
-```json
-{
-  "Mt76x2uUsb": true,
-  "Mt76x2uChannel": 6
-}
-```
-
-`Mt76x2uChannel` is the fixed AWDL channel (6, 44 or 149; default 6 — the chip
-cannot hop on social-slot deadlines, so it stays on one channel).
+The transfer measurements above apply to 2.x. The 3.x build checks USB
+selection, launch arguments, protocol self-tests and installer contents
+without accessing a physical adapter. After upgrading, verify discovery,
+send, receive and reconnect with an actual iPhone and dongle.
 
 Prerequisites:
 
@@ -68,29 +50,24 @@ Prerequisites:
 
 ## Build
 
+Use a Windows x64 host with the toolchain listed in
+[the USB workflow](../.github/workflows/mt7612u-release.yml).
+Install libusb and pkgconf for x64-windows via vcpkg. From a clean checkout:
+
 ```powershell
-mt76x2uradio\scripts\prepare-devourer.ps1       # locked devourer + MT7612U patch
-mt76x2uradio\scripts\build-radio-mt76x2u.ps1    # -> build\radio_mt76x2u\Release
-scripts\build-awdl.ps1                         # locked WinAWDL + OWL
-mt76x2uradio\scripts\Stage-NativeAirDrop.ps1    # same AirDrop patches as the installer
+.\scripts\fetch-deps.ps1
+.\scripts\build-installer.ps1 -ClientBackend rust
+.\build\stage\nekodrop-engine.exe service --selftest
+.\build\stage\radio\nekodrop-radio-mt76x2u.exe --check
 ```
 
-Verify the signed Wintun DLL is staged beside `awdld.exe` and that Python
-and OpenSSL are available. From the repo root, run
-`mt76x2uradio\scripts\Test-AirDropRx.ps1 -Native` for a read-only preflight.
-Add `-Run` from an elevated PowerShell for the bounded hardware test. Use
-`-SendTo` with the iPhone's full device name and `-SendFile` with an agreed
-test file for the reverse transfer. Native mode uses the dedicated Wintun
-`awdl0` interface, temporarily allows link-local AirDrop traffic on it,
-and closes it through normal daemon shutdown. To stage the same test for
-local use outside the checkout, run `mt76x2uradio\scripts\Package-UsbTest.ps1`
-with a new `-Destination` and the build's `-LibusbCopyright` file. Run
-`mt76x2uradio\scripts\Test-AirDropRx.ps1 -Native` in the bundle. The
-standard installer does not package this USB radio.
+The release workflow stamps a four-part version before building.
+The Python-based standalone test scripts below are legacy 2.x tooling.
+They are not needed by the Rust installer.
 
 ## Fork releases
 
-The [MT7612U releases](https://github.com/TanO2003/nekodrop/releases) package
+The [MT7612U releases](https://github.com/TanO2003/nekodrop-mt7612u/releases) package
 the USB radio, firmware and the regular nekodrop client. Bind the MT7612U
 (`0E8D:7612`) to WinUSB before installing. The USB installer skips PCI driver
 installation and TAP setup. The USB service always launches the USB radio.

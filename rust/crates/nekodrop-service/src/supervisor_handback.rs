@@ -62,7 +62,10 @@ impl Supervisor {
                 Err(e) => self.log(&e),
             }
         }
-        if let Some(c) = card.or_else(|| self.hw.find(None)) {
+        // Pre-bound WinUSB has no Windows WLAN connection to restore or reset.
+        if let Some(c) = card.or_else(|| self.hw.find(None))
+            .filter(|c| c.profile.chip != crate::card_catalog::ChipKind::Mt7612Usb)
+        {
             let current = self.hw.find(Some(&c.instance_id));
             let ours = card::bound_to_proxy(&c)
                 || current.as_ref().is_some_and(card::bound_to_proxy)

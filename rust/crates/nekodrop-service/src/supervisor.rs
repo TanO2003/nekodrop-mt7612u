@@ -558,15 +558,25 @@ pub struct Supervisor {
 }
 
 impl Supervisor {
-    pub fn new(config: ServiceConfig, plugin_host: &RadioPluginHost) -> Self {
-        Self::with_backend(
+    pub fn new(mut config: ServiceConfig, plugin_host: &RadioPluginHost) -> Self {
+        // No station or PCI state from an earlier installation belongs to this radio.
+        config.station_tap_id = None;
+        config.card_off_bus = false;
+        let service = Self::with_backend(
             config,
             plugin_host,
             Arc::new(WindowsHardwareBackend::new(
                 crate::default_config_path().parent().unwrap().to_owned(),
-                plugin_host.all_profiles(),
+                Vec::new(),
             )),
-        )
+        );
+        {
+            let mut state = service.lock();
+            let usb = crate::card_catalog::mt7612u_profile();
+            state.caps = usb.capabilities.clone();
+            state.profiles = vec![usb];
+        }
+        service
     }
     pub fn with_backend(
         config: ServiceConfig,
@@ -731,9 +741,8 @@ impl Supervisor {
         self.log_cb = Some(cb);
         self
     }
-    pub fn dump(plugin_host: &RadioPluginHost) -> Value {
-        let mut profiles = builtin_profiles();
-        profiles.extend(plugin_host.all_profiles());
+    pub fn dump(_plugin_host: &RadioPluginHost) -> Value {
+        let profiles = [crate::card_catalog::mt7612u_profile()];
         json!({"event":"cards","cards":profiles.iter().map(|p|json!({"hardwareId":p.hardware_id(),"vendor":p.vendor_name,"family":p.family_name,"concurrent":p.capabilities.supports_concurrent_wifi,"pluginId":p.plugin_id})).collect::<Vec<_>>()})
     }
     pub fn handle_command(&self, id: u64, cmd: &Value) -> Vec<Value> {
