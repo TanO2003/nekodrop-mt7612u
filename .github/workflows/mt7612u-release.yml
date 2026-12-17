@@ -70,9 +70,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git checkout --detach FETCH_HEAD
           if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:REVISION) { throw 'Wrong candidate commit' }
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -82,22 +79,26 @@ jobs:
           choco install innosetup --no-progress -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not $env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT = 'C:\vcpkg' }
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libusb:x64-windows pkgconf:x64-windows 'openssl[tools]:x64-windows'
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libusb:x64-windows pkgconf:x64-windows
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "VCPKG_INSTALLATION_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default stable
           exit $LASTEXITCODE
+      - name: Fetch pinned dependencies
+        shell: pwsh
+        run: .\scripts\fetch-deps.ps1
       - name: Build USB-only installer
         shell: pwsh
         env:
           BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          .\scripts\fetch-deps.ps1
           python scripts/stamp-usb.py $env:BUILD_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\scripts\build-installer.ps1 -ClientBackend rust
+          & .\build\stage\nekodrop-engine.exe service --selftest
+          if ($LASTEXITCODE) { throw 'USB service self-test failed' }
           $installer = "build\nekodrop-$env:BUILD_VERSION-setup.exe"
           if (!(Test-Path $installer) -or !(Test-Path build\stage\mt7612u-usb-only)) { throw 'Missing USB installer' }
           $info = & .\build\stage\radio\nekodrop-radio-mt76x2u.exe --check

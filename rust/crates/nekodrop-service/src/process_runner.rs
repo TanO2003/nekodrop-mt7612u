@@ -44,7 +44,7 @@ fn daemon_job() -> io::Result<std::os::windows::io::OwnedHandle> {
 /// Timeout for probing `awdld.exe` CLI flags (`-H -M 1500 -Z` / `-a ... -Z`).
 pub const AWDLD_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Default graceful `"quit"` wait for non-MTK radios (Intel/RTW89).
-pub const RADIO_QUIT_TIMEOUT: Duration = Duration::from_secs(6);
+pub const RADIO_QUIT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Extended graceful `"quit"` wait for MT7921/MT7922 radios (`FinishScanBeforeStop`).
 pub const MTK_RADIO_QUIT_TIMEOUT: Duration = Duration::from_secs(12);
 /// Wait for radios that exit automatically once `awdld` closes the pipe.

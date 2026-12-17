@@ -235,7 +235,7 @@ impl Supervisor {
                 _ => 6,
             }
         } else {
-            let ch = radio_backends::chip_channel_for(
+            radio_backends::chip_channel_for(
                 c.profile.chip,
                 if cfg.pin_channel != 0 {
                     cfg.pin_channel

@@ -430,6 +430,27 @@ fn run_windows_service() -> windows_service::Result<()> {
 }
 
 fn run_selftest() -> Result<String, String> {
+    let usb = card_catalog::mt7612u_profile();
+    let only = std::slice::from_ref(&usb);
+    if card_catalog::match_profile(only, r"USB\VID_0E8D&PID_7612\TEST").is_none()
+        || card_catalog::match_profile(only, r"PCI\VEN_8086&DEV_2723\TEST").is_some()
+        || card_catalog::match_profile(only, r"USB\VID_2357&PID_0150\TEST").is_some()
+        || usb.capabilities.supports_concurrent_wifi
+        || !usb.proxy_inf_name.is_empty()
+    {
+        return Err("MT7612U USB isolation failed".into());
+    }
+    for channel in [6, 44, 149] {
+        let launch = radio_backends::build_radio_launch(&radio_backends::RadioStart::new(
+            usb.clone(), channel,
+        ));
+        if launch.exe_name != "nekodrop-radio-mt76x2u.exe"
+            || launch.args.join(" ") != format!("{channel} --width 20 --service")
+            || launch.awdl_he80_override != Some(false)
+        {
+            return Err("MT7612U launch plan failed".into());
+        }
+    }
     wlan::selftest();
     wlan_ipv4::selftest();
     wlan_backup::selftest();

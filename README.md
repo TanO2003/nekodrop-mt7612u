@@ -1,5 +1,9 @@
 # NekoDrop · MT7612U USB 适配版
 
+当前版本基于上游 3.3.4 的 Rust 引擎和 GPUI 桌面端。请先将独立的 MT7612U（0E8D:7612）绑定至 WinUSB。安装包不安装 PCI 驱动或 TAP，内置无线网卡继续由 Windows 管理。默认信道 6，可固定为 44 或 149，带宽 20 MHz。下方双向传输实测记录来自 2.x，3.x 仍需真机复测。
+
+旧版小米互传 mDNS 事件泄漏修复保留在 `maintenance/usb-2.x`。3.x 已改用 Rust 协议实现。请只使用[本分支发行包](https://github.com/TanO2003/nekodrop-mt7612u/releases)，下方上游说明中的官方安装包不含此 USB 适配。
+
 > 本仓库是 [zheznanohana/nekodrop](https://github.com/zheznanohana/nekodrop) 的独立 fork，不是上游官方发行版。这里的新增适配面向需要用独立 USB 网卡收发 AirDrop 的 Windows 用户。下方保留的功能介绍和兼容性列表来自上游，不代表这些功能都在本 fork 中重新实测过。
 
 - **实测设备**：MediaTek MT7612U USB（`0E8D:7612`，硬件修订 `0100`），使用 WinUSB。已验证 iPhone → Windows 接收图片，以及 Windows → iPhone 发送文件。其他 USB 网卡和硬件修订未在本 fork 验证。
