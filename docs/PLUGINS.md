@@ -9,7 +9,7 @@ For a step-by-step guide (中文 / English) start with [MODULE-GUIDE.md](MODULE-
 
 | | Where it comes from | How it runs |
 |---|---|---|
-| nekodrop's own (Quick Share, Huawei Share, Xiaomi Share, LocalSend, OPPO Share, relay, Clash, themes, device views, drag float window, Finder-style window) | Built into nekodrop.exe, one `plugin.json` each in [`app/client/modules`](../app/client/modules) with `"builtin": true`. The setup installs all their files; **Settings → Plugins** turns them on or off. A new install has only AirDrop; an update keeps what was on. | In nekodrop, or as nekodrop's own workers |
+| nekodrop's own (Quick Share, Huawei Share, Xiaomi Share, LocalSend, OPPO Share, relay, Clash, Apple ID Plus, themes, device views, drag float window, Finder-style window) | Built into nekodrop, one `plugin.json` each in [`app/client/modules`](../app/client/modules) with `"builtin": true`. The setup installs all their files; **Settings → Plugins** turns them on or off. A new install has only AirDrop; an update keeps what was on. | In `nekodrop-engine.exe`, `nekodrop.exe`, or as nekodrop's own workers |
 | Third-party | A `.nekoplugin`: from **Settings → Store** (the reviewed official store, or a source the user added), from a file, or by double-clicking it | Its own process, on the bridge protocol below, limited to its permissions |
 
 Categories: `ui` Interface, `protocol` Protocols, `account` Accounts,

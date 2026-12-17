@@ -247,7 +247,7 @@ impl Palette {
 // all windows (including text editors and modal dialogs) share this palette.
 thread_local! {static CURRENT:Cell<Option<Palette>>=const{Cell::new(None)};}
 pub fn changed(prev: &live::Snapshot, s: &live::Snapshot) -> bool {
-    prev.accent != s.accent || prev.color_mode!=s.color_mode
+    prev.accent != s.accent || prev.color_mode!=s.color_mode || prev.ui_font != s.ui_font
         || prev.system != s.system
         || prev.materials != s.materials
         || !std::sync::Arc::ptr_eq(&prev.themes, &s.themes)
@@ -324,7 +324,8 @@ pub fn native(s: &live::Snapshot) -> nekodrop_win_shell::contract::NativeThemeTo
 pub fn activate(s: &live::Snapshot) -> bool {
     let t = selected(s);
     let next = Some(Palette::with_material(t, appearance(s), s.materials));
-    CURRENT.replace(next) != next
+    let font_changed = super::fonts::activate(&s.ui_font);
+    CURRENT.replace(next) != next || font_changed
 }
 pub fn style() -> material::Style {
     CURRENT.get().map(|p| p.style).unwrap_or_default()

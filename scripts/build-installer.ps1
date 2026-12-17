@@ -191,6 +191,31 @@ if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-cli manifest verification failed
     Copy-Item -LiteralPath "$release\$binary" -Destination $stage -Force
   }
   Copy-Item "$release\nekodrop-gpui.exe" "$stage\nekodrop.exe" -Force
+  # Exercise the packaged GPUI module CLI, without starting either sign-in
+  # helper or writing modules.json into the installer payload.
+  if (Test-Path -LiteralPath "$wd\Cargo.toml") {
+    foreach ($helper in 'appleid\appleid.exe','appleid-plus\appleid-plus.exe',
+                        'appleid\appleid-anisette.exe','appleid-plus\appleid-anisette.exe') {
+      if (!(Test-Path -LiteralPath "$stage\$helper" -PathType Leaf)) { throw "Missing $helper" }
+    }
+    $probe = Join-Path "$repo\build" ("module-probe-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $probe | Out-Null
+    try {
+      Copy-Item -LiteralPath "$stage\nekodrop.exe" -Destination $probe
+      foreach ($selection in 'radar','radar,appleidplus','radar') {
+        $proc = Start-Process -FilePath "$probe\nekodrop.exe" -WindowStyle Hidden -PassThru -Wait -ArgumentList @('--plugin-op','modules',$selection)
+        if ($proc.ExitCode -ne 0) { throw "Module selection failed: $selection ($($proc.ExitCode))" }
+        $actual = (Get-Content -LiteralPath "$probe\modules.json" -Raw | ConvertFrom-Json).modules -join ','
+        if ($actual -ne $selection) { throw "Module selection: expected $selection, got $actual" }
+        "GPUI modules: $actual"
+      }
+    } finally {
+      foreach ($file in 'modules.json','nekodrop.exe') {
+        Remove-Item -LiteralPath (Join-Path $probe $file) -Force -ErrorAction SilentlyContinue
+      }
+      if (!(Get-ChildItem -LiteralPath $probe -Force)) { Remove-Item -LiteralPath $probe }
+    }
+  }
   Copy-Item "$release\nekodrop-flclash-shim.exe" "$stage\nekodrop-flclash-link.exe" -Force
   foreach ($binary in 'nekodrop-engine.exe','nekodrop-huaweishare.exe') {
     & "$stage\$binary" --selftest

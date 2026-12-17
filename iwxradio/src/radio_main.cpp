@@ -684,17 +684,20 @@ int main(int argc, char **argv) {
      * transfers) are measured on AX203 only; BE200 keeps its old behavior. */
     bool ax203 = false;
     bool late_card = false;
+    bool ma = false;
     if constexpr (std::is_same_v<Dev, IwxDevice>) {
       ax203 = dev.ax203_card();
       late_card = dev.late_listener();
+      ma = dev.ma_card();
     }
-    const bool yield_capable = ax203 || late_card;
-    bool ma = false;
+    /* Ma shares the MLD PM yield of the FM/Sc radios: its station must not walk
+     * off the AWDL channel during a transfer (Concurrent mode drops to KB/s). */
+    const bool pm_yield = late_card || ma;
+    const bool yield_capable = ax203 || pm_yield;
     /* Sc/WH (BE211) asserts on a VHT80 2SS data frame; its ladder stays 1SS.
      * Everything else keeps two streams. */
     bool vht_1ss = false;
     if constexpr (std::is_same_v<Dev, IwxDevice>) vht_1ss = dev.vht_single_stream();
-    if constexpr (std::is_same_v<Dev, IwxDevice>) ma = dev.ma_card();
     /* Ma keeps Block Ack: declined, the iPhone sent no data frame at all
      * (hardware, 7E40, 2026-12-01). */
     bool decline_ba = opt.no_block_ack || (bz_card && !ma && !opt.bz_block_ack);
@@ -1216,7 +1219,7 @@ int main(int argc, char **argv) {
           continue;
         }
         if (inflight >= kTxWindow) break;
-        if (late_card && yield.visiting(now) && f.data) continue;
+        if (pm_yield && yield.visiting(now) && f.data) continue;
         if (gate_closed && f.data && f.frame.size() >= 10 &&
             std::memcmp(f.frame.data() + 4, agg.sched_peer, 6) == 0)
           continue;
@@ -1266,6 +1269,14 @@ int main(int argc, char **argv) {
     if (opt.sta_yield_hold) {
       yield.idle_us = 30000000;
       yield.max_pause_us = 120000000;
+    } else if (ma) {
+      /* Ma AX211 buffered macro-TDMA: 10 s uninterrupted AWDL bursts (well
+       * inside the 25 s AP keepalive) + 250 ms Wi-Fi drain windows so iPhone
+       * TCP cwnd does not collapse on every visit while Wi-Fi stays alive. */
+      yield.max_pause_us = 10000000;
+      yield.visit_us = 250000;
+      yield.min_back_us = 250000;
+      yield.idle_us = 2000000;
     } else if (late_card) {
       /* FM radio (BE200/BE201) buffered macro-TDMA: 4.5 s full-speed AWDL bursts
        * (with SKIP_OVER_DTIM + buffered Windows TX) + 0.5 s Wi-Fi drain windows
@@ -1398,7 +1409,7 @@ int main(int argc, char **argv) {
            * so a 2-frame /Discover or /Ask handshake triggers yield immediately
            * even under heavy Wi-Fi traffic, while incoming /Ask does not
            * prematurely burn the 4.5 s burst before the user clicks Accept. */
-          if (data && unicast) awdl_unicast_data += late_card ? 4 : 1;
+          if (data && unicast) awdl_unicast_data += pm_yield ? 4 : 1;
           if (opt.coex_plan) {
             const uint64_t t = now_us();
             if (data && unicast) {
@@ -1890,13 +1901,13 @@ int main(int argc, char **argv) {
           if (yield.paused && !sta->yielded()) yield.resumed(t);
           const auto &sp = dev.sta_params();
           /* Not on a Wi-Fi 6 (HE) link for AX203 LINK_CONFIG pause (#96);
-           * FM-radio PM yield (late_card) does not touch LINK_CONFIG. */
-          if (sp.he && !late_card && !yield_he_noted) {
+           * PM yield (FM radios and Ma) does not touch LINK_CONFIG. */
+          if (sp.he && !pm_yield && !yield_he_noted) {
             yield_he_noted = true;
             log_line("station pause for AWDL transfers: skipped on this Wi-Fi 6 link (#96)");
           }
           const bool eligible = sta->state() == WifiStation::State::Running && sp.channel &&
-                                sp.channel != dev.channel() && (!sp.he || late_card);
+                                sp.channel != dev.channel() && (!sp.he || pm_yield);
           sta_yield::Action a = yield.tick(t, awdl_unicast_data, eligible);
           if (a == sta_yield::Action::Pause && !sta->set_yield(true)) {
             yield.refused(t);
@@ -2093,7 +2104,7 @@ int main(int argc, char **argv) {
       }
       update_listener();
       if (pump()) busy = true;
-      const bool uq_held = late_card && yield.visiting(now_us());
+      const bool uq_held = pm_yield && yield.visiting(now_us());
       if (inflight > 0 || (!uq.empty() && !uq_held) || !agg.wait.empty() || agg_queued() > 0) busy = true;
       {
         const uint64_t t_end = now_us(), d = t_end - loop_mark;

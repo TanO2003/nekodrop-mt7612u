@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.md) · 简体中文 · [返回 README](../README.md) · [工作原理](HOW-IT-WORKS.zh-CN.md)
 
-这是 nekodrop `v3.3.0` 的架构。客户端用 Rust + GPUI 编写，负责交互；Rust 协议引擎负责收发；Rust 系统服务负责网卡；无线驱动用 C / C++ 编写。
+这是 nekodrop `v3.3.4+`（稳定版起）的架构。客户端用 Rust + GPUI 编写，负责交互；Rust 协议引擎负责收发；Rust 系统服务负责网卡；无线驱动用 C / C++ 编写。
 
 3.2.x 及更早版本使用 C# WPF 客户端。它的源码保留在 `app/`，不再随新版安装包发布。
 
@@ -62,7 +62,7 @@ flowchart TB
     subgraph Driver["纯用户态无线电与硬件层（默认零内核驱动）"]
         direction TB
         Fw["Wi-Fi 固件<br/>安装时按网卡下载 · SHA-256 校验"]
-        Radio["5 个用户态无线电程序（C / C++ · 按芯片选一个）<br/>Intel：iwxradio（AX200~AX211 / AX203 / 9560 / BE200 / BE201）<br/>MediaTek：mtradio（MT7902 / MT7925 / MT7927）· mtkradio（MT7921 / MT7922）<br/>Realtek：devourer（RTL8852BE / CE / RTL8822CE）· rtw89radio（RTL8922AE），仅 AirDrop"]
+        Radio["5 个用户态无线电程序（C / C++ · 按芯片选一个）<br/>Intel：iwxradio（AX200~AX211 / AX203 / 9560 / BE200 / BE201 / BE211）<br/>MediaTek：mtradio（MT7902 / MT7925 / MT7927）· mtkradio（MT7920 / MT7921 / MT7922）<br/>Realtek：devourer（RTL8852BE / CE / RTL8822CE / USB RTL8832CU · 8821CU）· rtw89radio（RTL8922AE），仅 AirDrop"]
         Proxy["UMDF 寄存器代理驱动（winawdl_regproxy）· USB 网卡走 WinUSB<br/>用户态 DMA · 无需关闭安全启动 / 测试签名"]
         Nic["PCIe / CNVi / USB 无线网卡<br/>MAC 0：AWDL（ch 6 / 44 / 149）· MAC 1：路由器 Wi-Fi 上网"]
         Fw --> Radio

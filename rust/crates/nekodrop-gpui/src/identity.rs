@@ -20,6 +20,11 @@ pub struct Profile {
     pub busy: bool,
     pub message: String,
 }
+fn plus_installed(modules: &Value) -> bool {
+    modules.as_array().is_some_and(|ids|
+        ids.iter().any(|id| id == nekodrop_core::modules::Modules::APPLE_ID_PLUS))
+}
+
 impl Ui {
     pub fn profile_init(&mut self, cx: &mut Context<Self>) {
         if self.demo {
@@ -71,6 +76,8 @@ impl Ui {
         }
         self.prefs.busy = true;
         self.prefs.message = "正在处理…".into();
+        let reset_plus = name == "set_builtin_modules"
+            && plus_installed(&args["modules"]) != plus_installed(&self.prefs.installed["modules"]);
         cx.spawn(async move |weak, cx| {
             let result = l.request(name, args).await;
             let _ = weak.update(cx, |ui, cx| {
@@ -106,6 +113,13 @@ impl Ui {
                                 }
                             }
                             "set_builtin_modules" => {
+                                // The settings draft stays open across module changes.
+                                // Do not carry a previous Plus choice into a reinstall.
+                                if reset_plus {
+                                    if let Some(on) = ui.options.get_mut(preferences::PLUS_OPTION) {
+                                        *on = false;
+                                    }
+                                }
                                 ui.prefs.shop.pending = None;
                                 "模块已应用，视图已刷新。其他模块可能需要重启。".to_owned()
                             }
@@ -157,6 +171,10 @@ impl Ui {
         let mut account=forms::Group::new();
         let y=account.row(cx,format!("{}  ·  {}",L::t("aid.on"),L::t("aid.experimental")),L::t("aid.onHint"),40.,false);
         account.child(self.switch(10,y-10.,cx));
+        if enabled && plus_installed(&self.prefs.installed["modules"]) {
+            let y = account.row(cx, L::t("store.item.appleidplus"), L::t("store.item.appleidplus.hint"), 40., true);
+            account.child(self.switch(preferences::PLUS_OPTION, y - 10., cx));
+        }
         d=account.place(d,&mut top);
         if !enabled { return d.h(px(top)); }
         let mut who=forms::Group::new().title(L::t("aid.who"));

@@ -186,15 +186,23 @@ impl SupervisorInner {
             }
             return;
         }
-        if !radio
-            || self.state == RadioState::On && !awdl
-            || self.state == RadioState::Starting && age(now, self.started_at) > seconds(
-                if self.active_profile.as_ref().is_some_and(|p| p.chip == crate::card_catalog::ChipKind::Mt7612Usb) { 150 } else { 60 })
-        {
+        // The RTL8821CU USB radio applies its PHY tables for ~50 s before it
+        // announces "ready on channel"; awdld only waits ~15 s for the radio's
+        // greeting, so it starts after the radio is ready, and the radio gets
+        // a longer startup budget than the faster PCIe cards.
+        let slow_start = self
+            .rt
+            .card
+            .as_ref()
+            .is_some_and(|c| matches!(c.profile.chip,
+                crate::card_catalog::ChipKind::Rtl8821Usb | crate::card_catalog::ChipKind::Mt7612Usb));
+        let startup_timed_out = self.state == RadioState::Starting
+            && age(now, self.started_at) > if slow_start { seconds(180) } else { seconds(60) };
+        if !radio || self.state == RadioState::On && !awdl || startup_timed_out {
             self.fault(
                 if !radio {
                     "radio exited"
-                } else if !awdl {
+                } else if !awdl && !startup_timed_out {
                     "awdld exited"
                 } else {
                     "radio startup timed out"
@@ -604,12 +612,22 @@ impl Supervisor {
         let mut awdl = need && self.hw.alive(false);
         let start = {
             let s = self.lock();
+            // RTL8821CU (USB) spends ~50 s applying PHY tables before it
+            // announces ready; awdld times out after ~15 s waiting for that
+            // greeting, so start it only once the radio is ready. Faster cards
+            // keep the 10 s head start they have always had.
+            let slow_start = s
+                .rt
+                .card
+                .as_ref()
+                .is_some_and(|c| matches!(c.profile.chip,
+                    crate::card_catalog::ChipKind::Rtl8821Usb | crate::card_catalog::ChipKind::Mt7612Usb));
             need && radio
                 && !awdl
                 && (s.state == RadioState::On
                     || s.state == RadioState::Starting
-                        && !s.active_profile.as_ref().is_some_and(|p| p.chip == crate::card_catalog::ChipKind::Mt7612Usb)
-                        && age(now, s.started_at) >= seconds(10))
+                        && age(now, s.started_at) >= seconds(10)
+                        && !slow_start)
                 && s.rt.switch.is_none()
                 && !s.rt.retained
                 && s.rt.retry_at.is_none()

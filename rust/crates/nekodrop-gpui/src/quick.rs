@@ -144,6 +144,14 @@ impl Ui {
         ));
         y += 28.;
         let wifi = &self.state.wifi;
+        let lan_only = !self.demo && std::env::current_exe().ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("lan-share-only").is_file()))
+            .unwrap_or(false);
+        if lan_only {
+            menu = menu.child(txt(16., y + 20., 226., "Intel AC 3165 · LAN only".to_string(), 12., INK))
+                .child(txt(16., y + 48., 226., "AirDrop unavailable".to_string(), 12., SUB));
+            y += 96.;
+        } else {
         let mode = wifi["mode"]
             .as_str()
             .unwrap_or(if self.demo { "concurrent" } else { "off" });
@@ -178,7 +186,8 @@ impl Ui {
             }));
             y += 32.;
         }
-        let status = channel_tip(wifi, self.demo);
+        }
+        let status = if lan_only { "LAN · 小米互传".to_string() } else { channel_tip(wifi, self.demo) };
         menu = menu
             .child(at(12., y + 8., 238., 1.).bg(rgb(EDGE)))
             .child(

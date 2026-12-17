@@ -456,7 +456,7 @@ impl Ui {
         for (i, (key, _)) in FLAGS.iter().enumerate() {
             let enabled = supported(frame, key);
             let title = L::t(&format!("set.{key}"));
-            let hint = L::t(&format!("set.{key}.short"));
+            let hint = forms::wrap_hint(cx, L::t(&format!("set.{key}.short")), 432.);
             let lines = wrapped_height(cx, &hint, 432., 12.).max(17.) * 16. / 17.;
             let height = lines + 24.;
             let on = options.flags[i].unwrap_or_else(|| current(frame, i));
@@ -476,7 +476,7 @@ impl Ui {
                 .child(at(31., y + height + 12., 490., 1.).bg(rgb(EDGE)));
             y += height + 28.;
         }
-        let hint = L::t("set.pinChannel.short");
+        let hint = forms::wrap_hint(cx, L::t("set.pinChannel.short"), 334.);
         let lines = wrapped_height(cx, &hint, 334., 12.).max(34.) * 16. / 17.;
         let channel_y = y + (lines + 19.) / 2. - 14.;
         controls = controls
@@ -484,26 +484,11 @@ impl Ui {
             .child(copy(31., y + 19., 334., lines, hint))
             .child(self.combo(2, 377., channel_y, 144., cx));
         y += lines + 35.;
-        let extent = y + 86.;
+        let extent = y + 16.;
         d = d
             .h(px(extent))
             .child(panel(16., base, 520., y - base, 8., CARD))
-            .child(controls)
-            .child(panel(16., y + 10., 520., 60., 8., CARD))
-            .child(strong(txt(
-                31.,
-                y + 40.,
-                292.,
-                L::t("set.diagnostics"),
-                13.,
-                INK,
-            )))
-            .child(click(
-                button(356., y + 25., 165., 30., L::t("tray.report"), false),
-                80500,
-                cx,
-                |s, _, _| s.dispatch(live::Action::Report),
-            ));
+            .child(controls);
         if let Some(i) = options.open {
             if i == 2 {
                 return self.picker(d, 2, 377., channel_y, 144., extent, cx);

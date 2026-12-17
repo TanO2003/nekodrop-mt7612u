@@ -1,35 +1,29 @@
 # nekodrop：Windows 客户端与服务设计
 
-## 3.3.0 主线预览版
+## 3.3.4+ 正式版（Rust + GPUI）
 
-安装包入口是 `rust/crates/nekodrop-gpui` 生成的 `nekodrop.exe`，通过共享控制器使用 CoreRuntime。GPUI 渲染窗口，`nekodrop-win-shell` 处理原生托盘、快捷键和拖放；独立 Rust 服务管理网卡。统一引擎按协议启动，华为分享与第三方插件宿主独立运行。Tauri / WebView2 属于早期试验分支，不是当前安装依赖。下方旧客户端资料供迁移和回退参考。
+安装包入口是 `rust/crates/nekodrop-gpui` 生成的 `nekodrop.exe`，通过共享控制器使用 `nekodrop-core` 与 `nekodrop-desktop`。GPUI 原生渲染统一侧边栏窗口与 Windows Fluent 材质（Mica / Mica Alt / Acrylic / 纯色），`nekodrop-win-shell` 处理原生托盘、快捷键、通知和拖放；统一引擎 `nekodrop-engine.exe` 负责 `NekoDropService` 与五大内置协议，华为分享（`nekodrop-huaweishare.exe`）与第三方插件宿主（`nekodrop-plugin-host.exe`）独立运行。早期 Tauri / WebView2 试验分支已弃用，不再是安装或构建依赖。下方早期的进程与设计说明仍适用于服务管道与交互原则，涉及旧版 WPF 的部分仅作历史对照。
 
 
-### 预览与回退构建
+### 正式版与回退构建
 
-在具备构建依赖的 Windows 主机上运行以下命令之一。两条路径共用服务和协议进程，不共用客户端、插件宿主或暂存目录。
+在具备构建依赖的 Windows 主机上运行以下命令之一。两条路径共用服务和协议进程，不共用客户端或暂存目录。
 
 | 用途 | 命令（PowerShell） | 暂存目录 | 产物 |
 |---|---|---|---|
-| 预览，默认 | `.\scripts\build-installer.ps1 -ClientBackend rust` | `build\stage` | `nekodrop-<version>-setup.exe` |
-| 迁移期回退 | `.\scripts\build-installer.ps1 -ClientBackend wpf` | `build\stage-wpf` | `rollback-wpf-<version>-setup.exe` |
+| 正式版 / 预览版，默认 | `.\scripts\build-installer.ps1 -ClientBackend rust` | `build\stage` | `nekodrop-<version>-setup.exe` |
+| 历史回退（旧版 WPF） | `.\scripts\build-installer.ps1 -ClientBackend wpf` | `build\stage-wpf` | `rollback-wpf-<version>-setup.exe` |
 
-回退构建要求 .NET 8 SDK 和原客户端源码，不依赖 WebView2。两套安装器使用同一应用 ID，不能当作并行安装使用。只有 Rust 包参与预览工作流。主线发布工作流构建 GPUI 包。推送分支会执行工作区测试、客户端自测、固定场景截图、传输测试、安装包和示例插件安装/更新/移除检查。构建和截图通过不等于六种协议实机互传通过，不能据此移除旧版源码。
+回退构建要求 .NET 8 SDK 和 `app/` 中的原客户端源码，不依赖 WebView2。两套安装器使用同一应用 ID，不能并行安装。主线发布与预览工作流默认构建 GPUI 包（约 19 MB），如需回退也可直接下载 Releases 中的 `v3.2.0`。
 
-### 旧 WebView2 试验版离线性能测量
-
-在 Release 构建完成后运行 `pwsh -File scripts/measure-desktop.ps1`。该命令用临时配置和四个示例设备启动桌面进程，不启动网卡服务。它对比隐藏初期与回收后的 WebView2 子进程数、工作集和私有提交。空闲回收后会主动请求一次工作集裁剪，不能将该时点的工作集当作长期内存占用。随后依次测量四个原生浮窗从消息入队到离屏呈现调用返回的时间，并检查前台窗口是否改变。测量包含已预绘制的静止帧，不等于首启、活动传输或屏幕实际亮起耗时。
-
-### 从源码运行（Windows）
+### 从源码运行（Windows，Rust + GPUI）
 
 ```powershell
-npm --prefix ui ci
-npm --prefix ui run build
 cargo build --manifest-path rust/Cargo.toml --workspace --bins --locked
 .\rust\target\debug\nekodrop.exe --background
 ```
 
-普通启动打开主窗口，传入文件路径打开待发送列表。`--snapshot DIR --lang zh --light` 走隔离的离线示例，不连接系统服务。界面事件和命令分别见 `ui/src/types/ipc.ts`、`ui/src/lib/tauri.ts`。设置转换、系统操作和协议路由位于 `src/desktop/`。下文涉及旧版 WPF 的部分仅作行为对照。
+普通启动打开主窗口，传入文件路径打开待发送列表。`--snapshot DIR --lang zh --light` 走隔离的离线示例，不连接系统服务。桌面设置转换、系统操作和协议路由位于 `rust/crates/nekodrop-desktop/` 与 `rust/crates/nekodrop-gpui/`。下文涉及旧版 WPF 的部分仅作行为对照。
 
 
 目标：像 Windows 自带功能一样用 AirDrop。装一次，之后不再弹 UAC；平时 Wi-Fi 照常上网；收文件走系统通知，发文件走资源管理器右键菜单。
@@ -76,7 +70,7 @@ cargo build --manifest-path rust/Cargo.toml --workspace --bins --locked
 
 - `nekodrop-setup.exe`（Inno Setup，按机器安装）：复制文件、签名并安装代理驱动包（不自动接管网卡）、安装并启动服务、添加防火墙规则（仅 `fe80::/64`）、开始菜单快捷方式（带 AUMID，系统通知需要）、注册右键菜单和 `nekodrop:` 协议。
 - 卸载反向执行：还原网卡驱动、删除服务、防火墙规则和证书信任。
-- AirDrop 协议引擎沿用 winawdl 的 Python 实现，随安装包附带 Python 嵌入式发行版，用户不需要装 Python。
+- 协议引擎（AirDrop、OPPO 互传、小米互传、Quick Share、LocalSend）与系统服务已全部用 Rust 重写并合并为 `nekodrop-engine.exe`，不再随安装包附带 Python 或 .NET 运行时；Wi-Fi 固件在安装时按检测到的网卡按需下载并做 SHA-256 校验，安装包体积精简至约 19 MB。
 
 ## 5. 管道协议（JSON 行）
 

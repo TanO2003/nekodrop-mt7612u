@@ -46,6 +46,12 @@ USB 测试包已通过 iPhone 双向文件传输，Windows WLAN 驱动恢复仍�
 
 ---
 
+## 仅局域网互传的网卡（不支持 AirDrop）
+
+| 网卡 | PCI ID | 局域网互传 | AirDrop / AWDL |
+|---|---|---|---|
+| Intel Dual Band Wireless-AC 3165 | `8086:3165`（实测设备：`SUBSYS_44108086`，`REV_79`） | 通过 Windows 原生 Wi-Fi 使用小米澎湃 OS 互传 | **不支持。** 本次不增加 AirDrop 无线电后端或固件，保留 Intel 原厂驱动。 |
+
 ## Realtek（`VEN_10EC`）— `devourer` 与 `rtw89radio` 后端
 
 | 网卡 / 系列 | PCI Device ID | 支持模式 | 状态 |
@@ -59,11 +65,14 @@ USB 测试包已通过 iPhone 双向文件传输，Windows WLAN 驱动恢复仍�
 
 ### Realtek USB（`devourer` 后端，WinUSB 接管）
 
-USB 路径不经 PCIe 寄存器代理：`nekodrop-radio-rtl.exe --usb 2357:0150` 通过 libusb（Windows 上为 WinUSB）直接驱动 C8852C die（与 PCIe RTL8852CE 同一硅片），无 BAR、无内核驱动。绑定 WinUSB 与接管网卡需管理员权限；AirDrop 期间该卡不上网，传完交还 Realtek / TP-Link 原厂驱动。
+USB 路径不经 PCIe 寄存器代理：`nekodrop-radio-rtl.exe --usb <vid>:<pid>` 通过 libusb（Windows 上为 WinUSB）直接驱动网卡，无 BAR、无内核驱动。`--usb 2357:0150` 驱动 C8852C die（与 PCIe RTL8852CE 同一硅片）；`--usb 0bda:c820` 经 devourer 的 Jaguar2 HAL（由 SYS_CFG2 读出 chip-id 0x09）驱动 RTL8821CU，1T1R（5 GHz 40 MHz HT MCS7/40、2.4 GHz 20 MHz）。绑定 WinUSB 与接管网卡需管理员权限；AirDrop 期间该卡不上网，传完交还 Realtek / TP-Link 原厂驱动。
+
+> **RTL8821CU 注意：必须禁用内置 `MI_00` 蓝牙，并搭配支持 LE 外设角色的外置 BLE 适配器。** 启用 Realtek 蓝牙驱动后 radio 会停在 `polling FW boot`，且内置蓝牙不支持 LE 外设角色，可能装得上但扫不到设备。仅按需接管；5 GHz 40 MHz HT MCS7/40、2.4 GHz 20 MHz；实测约 1.5–2.9 MB/s。
 
 | 网卡 / 系列 | USB ID | 支持模式 | 状态 |
 |---|---|---|---|
 | **Realtek RTL8832CU / RTL8852CU**（C8852C die） | `2357:0150`（TP-Link RTL8832CU，`USB\VID_2357&PID_0150`） | 仅按需接管（WinUSB，需管理员，期间不上网） | ✅ **Gold**，已内置（`nekodrop-radio-rtl.exe --usb 2357:0150`）。已与 iPhone 实测双向 AirDrop（200 MB 随机文件、干净电磁环境）：PC→iPhone 峰值约 7.6 MB/s，iPhone→PC 约 20 MB/s。按需双向稳定，传完正常交还 Realtek / TP-Link 原厂驱动；断电重插后若停在驱动光盘模式（`0BDA:1A2B`），取卡时自动切回网卡模式。发送与手机共用 AWDL 跳信道，速度随信道重叠波动 |
+| **Realtek RTL8821CU**（Jaguar2 C8821C，1T1R） | `0BDA:C820`（无线功能接口：`USB\VID_0BDA&PID_C820&MI_02`） | 仅按需接管（WinUSB，5 GHz 40 MHz HT MCS7/40 / 2.4 GHz 20 MHz，单空间流） | 🧪 **实验性**，已内置（`nekodrop-radio-rtl.exe --usb 0bda:c820`）。`scripts/patch-radio-8821cu.py` 启用 `DEVOURER_JAGUAR2_8821C` 并带上 RTL8821CU 拉起修正（DLFW 轮询预算、功率跟踪重调、FastRetune 完成确认）。`awdld` 以单空间流启动，不带 HE80。交还 Wi-Fi 已验证；5 GHz 40 MHz（HT MCS7/40）双向实测约为 20 MHz 的 2 倍吞吐（约 2.7–2.9 MB/s）。**限制：** 速率仍不高；AirDrop 发现（尤其是 PC→iPhone 唤醒）需另配支持 LE 外设角色的外部 BLE 适配器——本卡内置蓝牙无法与 devourer radio 同时工作（启用后 radio 会停在 polling FW boot），且不支持 LE 外设角色；仅按需模式，1T1R。 |
 
 ---
 

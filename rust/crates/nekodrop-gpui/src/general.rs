@@ -15,6 +15,7 @@ pub struct General {
     // None: untouched; Some(None): restore the theme's own geometry.
     pub radius: Option<Option<u8>>,
     pub dragging_radius: Option<f32>,
+    pub ui_font: Option<String>,
 }
 
 fn combo(key: &str, m: Modifiers) -> Option<String> {
@@ -54,6 +55,9 @@ fn combo(key: &str, m: Modifiers) -> Option<String> {
 impl General {
     pub fn patch(&self, s: &live::Snapshot, p: &mut Value) {
         self.targets.patch(&s.default_devices, p);
+        if let Some(name) = &self.ui_font && name != &s.ui_font {
+            p["UiFont"] = json!(name);
+        }
         if let Some(v) = self.startup.filter(|v| *v != s.startup) {
             p["StartWithWindows"] = json!(v);
         }
@@ -124,7 +128,7 @@ impl Ui {
                 .on_mouse_up_out(MouseButton::Left, cx.listener(release)),
         )
     }
-    pub(super) fn general_page(&self, cx: &mut Context<Self>) -> (Div, [f32; 2]) {
+    pub(super) fn general_page(&self, cx: &mut Context<Self>) -> (Div, [f32; 3]) {
         use forms::{END, GAP, Group};
         let mut root = div().relative().w_full();
         let mut top = 16.;
@@ -222,6 +226,16 @@ impl Ui {
         let cy = look.row(cx, L::t("set.language"), String::new(), 160., false);
         let lang_anchor = top + cy - 16.;
         look.child(self.language_button(cy - 16., 0, cx));
+        let cy = look.row(cx, L::t("set.uiFont"), String::new(), 264., false);
+        let font_anchor = top + cy - 16.;
+        let saved = self.prefs.general.ui_font.as_deref().unwrap_or(&self.state.ui_font);
+        look.child(click(
+            panel(256., cy - 16., 264., 32., 6.,
+                if self.language_open == Some(2) { TINT } else { skin::DIALOG })
+                .child(txt(12., 16., 226., fonts::label(saved), 12., INK))
+                .child(icon(248., 16., "\u{e70d}", 9., SUB)),
+            94518, cx, |s, _, _| s.language_open = Some(2),
+        ));
         if !self.state.themes.is_empty() {
             let (control, h) = self.theme_controls(cx);
             look.append(h, control);
@@ -254,6 +268,8 @@ impl Ui {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        #[cfg(windows)]
+                        touch::claim_drag();
                         s.prefs.general.dragging_radius = Some(origin.get());
                         s.update_radius(e.position.x.into(), origin.get(), cx);
                         cx.stop_propagation()
@@ -337,9 +353,7 @@ impl Ui {
 
         root = self.launch_controls(root, &mut top, cx);
 
-        let show_float = self.prefs.installed["modules"]
-            .as_array()
-            .map_or(self.demo, |items| items.iter().any(|v| v == "dragfloat"));
+        let show_float = self.demo || self.state.available.contains(&"dragfloat");
         if show_float {
             let mut float = Group::new();
             let mid = float.row(
@@ -382,22 +396,24 @@ impl Ui {
             }
             root = float.place(root, &mut top);
         }
-        let mut finder = Group::new();
-        let mid = finder.row(
-            cx,
-            L::t("set.finderLook"),
-            L::t("set.finderLookHint"),
-            40.,
-            false,
-        );
-        finder.child(click(
-            pages::toggle(482., mid - 10., self.finder_look, self.still),
-            87,
-            cx,
-            |s, _, _| s.finder_look = !s.finder_look,
-        ));
-        root = finder.place(root, &mut top);
-        (self.target_card(root, top, cx), [lang_anchor, sort_anchor])
+        if self.state.finder_installed {
+            let mut finder = Group::new();
+            let mid = finder.row(
+                cx,
+                L::t("set.finderLook"),
+                L::t("set.finderLookHint"),
+                40.,
+                false,
+            );
+            finder.child(click(
+                pages::toggle(482., mid - 10., self.finder_look, self.still),
+                87,
+                cx,
+                |s, _, _| s.finder_look = !s.finder_look,
+            ));
+            root = finder.place(root, &mut top);
+        }
+        (self.target_card(root, top, cx), [lang_anchor, sort_anchor, font_anchor])
     }
     fn launch_controls(&self, root: Div, top: &mut f32, cx: &mut Context<Self>) -> Div {
         let g = &self.prefs.general;
@@ -491,7 +507,7 @@ impl Ui {
                         32.,
                         14.,
                         56.,
-                        if g.recording { "录制中" } else { "修改" },
+                        L::t(if g.recording { "set.hotkeyActive" } else { "set.hotkeyChange" }),
                         11.,
                         INK,
                     )),

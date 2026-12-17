@@ -1200,6 +1200,10 @@ impl Transfers {
                     .map_err(err)?;
             }
             "xiaomi_pairing_info" => {
+                if !core.module_enabled(nekodrop_core::modules::Modules::XIAOMI) {
+                    self.pairing = Default::default();
+                    return Err("小米互传模块未安装".into());
+                }
                 if self.pairing.pairing().is_none() {
                     core.protocol(
                         "protocol.start",

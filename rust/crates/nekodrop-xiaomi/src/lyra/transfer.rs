@@ -74,7 +74,10 @@ impl Job {
             json!({"event":"send","state":"sending","id":self.id,"done":n,"total":total})
         })
     }
-    pub async fn send(&self, mut m: Media, paths: Vec<PathBuf>) -> Result<&'static str> {
+    pub async fn send(&self, m: Media, paths: Vec<PathBuf>) -> Result<&'static str> {
+        self.send_on(m, paths, 16).await
+    }
+    async fn send_on(&self, mut m: Media, paths: Vec<PathBuf>, limit: u32) -> Result<&'static str> {
         let h = m.recv(1).await?;
         let port = h.num(3)?.try_into()?;
         let key = h.get(4)?;
@@ -84,7 +87,7 @@ impl Job {
             "invalid MiExpress handshake",
         )?;
         let mut lanes = vec![];
-        for _ in 0..count {
+        for _ in 0..count.min(limit) {
             let s = TcpSocket::new_v4()?;
             s.bind(SocketAddrV4::new(self.local, 0).into())?;
             lanes.push(
@@ -216,20 +219,26 @@ impl Job {
         m.envelope(envelope(2,msg!(FileSendRequestResponseBody,request_id:offer.request_id(),reject_reason:u64::from(!accept)))).await?;
         ensure(accept, "declined")?;
         let (tx, mut rx) = mpsc::channel(LANES as usize);
-        let mut readers = JoinSet::new();
-        timeout(Duration::from_secs(30), async {
+        // Some phones open fewer data lanes than advertised. Serve control
+        // frames immediately and admit additional lanes in the background.
+        // Dropping this scope cancels both the accept loop and its readers.
+        let peer = self.peer;
+        let mut acceptor = JoinSet::new();
+        acceptor.spawn(async move {
+            let mut readers = JoinSet::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             while readers.len() < LANES as usize {
-                let (mut s, addr) = listener.accept().await?;
-                if addr.ip() != self.peer {
+                let Ok(Ok((mut s, addr))) =
+                    tokio::time::timeout_at(deadline, listener.accept()).await
+                else {
+                    break;
+                };
+                if addr.ip() != peer {
                     continue;
                 }
                 let tx = tx.clone();
                 readers.spawn(async move {
-                    loop {
-                        // A lane the phone is done with; the others may still be busy.
-                        let Some(c) = read_chunk(&mut s, &key).await.transpose() else {
-                            break;
-                        };
+                    while let Some(c) = read_chunk(&mut s, &key).await.transpose() {
                         let stop = c.is_err();
                         if tx.send(c).await.is_err() || stop {
                             break;
@@ -237,11 +246,10 @@ impl Job {
                     }
                 });
             }
-            Ok::<_, std::io::Error>(())
-        })
-        .await??;
-        drop(tx);
-        drop(listener);
+            drop(tx);
+            drop(listener);
+            while readers.join_next().await.is_some() {}
+        });
         tokio::fs::create_dir_all(&self.folder).await?;
         let mut staged = vec![];
         let mut done = 0;
@@ -359,6 +367,13 @@ fn only_a_sha256_is_compared() {
 
 #[tokio::test]
 async fn loopback() -> Result<()> {
+    transfer_on(8).await
+}
+#[tokio::test]
+async fn single_lane_phone() -> Result<()> {
+    transfer_on(1).await
+}
+async fn transfer_on(lanes: u32) -> Result<()> {
     let ip = Ipv4Addr::LOCALHOST;
     let socket = UdpSocket::bind((ip, 0)).await?;
     let addr = SocketAddrV4::new(ip, socket.local_addr()?.port());
@@ -380,7 +395,7 @@ async fn loopback() -> Result<()> {
     let (_, rx) = watch::channel(Some(true));
     let send = async {
         let m = Media::client(Link::connect(ip, addr).await?, [3; 32], 7).await?;
-        ensure(job.send(m, vec![src, empty]).await? == "sent", "not sent")
+        ensure(job.send_on(m, vec![src, empty], lanes).await? == "sent", "not sent")
     };
     let recv = async {
         let m = Media::server(Link::accept(socket, ip).await?, [3; 32], 7).await?;

@@ -930,6 +930,10 @@ pub async fn download_verified_installer(
     let mut errors = Vec::new();
 
     for attempt in download_sources(&release.url, source) {
+        // A mirror restarts at byte zero; never show the previous source's progress.
+        if let Some(cb) = progress {
+            cb(DownloadProgress { percent: 0, bytes_per_second: 0 });
+        }
         let host = reqwest::Url::parse(&attempt)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
@@ -1003,9 +1007,9 @@ async fn fetch_to_file_with_timeouts(
 
         if let Some(cb) = progress {
             let elapsed_ms = last_report.elapsed().as_millis() as u64;
-            if total > 0 && elapsed_ms >= 500 {
+            if total > 0 && elapsed_ms >= 100 {
                 let bps = ((done - last_done) * 1000) / elapsed_ms.max(1);
-                let pct = ((done * 100) / total).min(100) as u8;
+                let pct = (done.saturating_mul(100) / total).min(99) as u8;
                 cb(DownloadProgress {
                     percent: pct,
                     bytes_per_second: bps,
@@ -1018,18 +1022,12 @@ async fn fetch_to_file_with_timeouts(
     dst.flush().await.map_err(|e| e.to_string())?;
 
     if let Some(cb) = progress {
-        if total > 0 {
-            let elapsed_ms = start.elapsed().as_millis() as u64;
-            let avg = if elapsed_ms > 0 {
-                (done * 1000) / elapsed_ms
-            } else {
-                0
-            };
-            cb(DownloadProgress {
-                percent: 100,
-                bytes_per_second: avg,
-            });
-        }
+        // EOF after flush is definitive even with chunked transfer encoding.
+        let ms = start.elapsed().as_millis() as u64;
+        cb(DownloadProgress {
+            percent: 100,
+            bytes_per_second: done.saturating_mul(1000).checked_div(ms).unwrap_or(0),
+        });
     }
     Ok(())
 }
@@ -1305,10 +1303,16 @@ mod tests {
         let res2 = check_updates_with(cur, false, &cache, &endpoints).await;
         assert_eq!(res2.status, CheckStatus::Available);
 
-        let dl_path = download_verified_installer(&rel, "github", dir.path(), None)
+        let reports = std::sync::Mutex::new(Vec::new());
+        let report = |p: DownloadProgress| reports.lock().unwrap().push(p.percent);
+        let dl_path = download_verified_installer(&rel, "github", dir.path(), Some(&report))
             .await
             .expect("verified installer");
         assert_eq!(std::fs::read(&dl_path).unwrap(), installer_bytes);
+        let reports = reports.into_inner().unwrap();
+        assert_eq!(reports.first(), Some(&0));
+        assert_eq!(reports.last(), Some(&100));
+        assert!(reports.windows(2).all(|p| p[0] <= p[1] && p[0] < 100));
         server.abort();
     }
 }

@@ -3,7 +3,7 @@
 ; needed), the user-mode radios, awdld + Wintun, the native Rust AirDrop engine
 ; (nekodrop-airdrop.exe), native Rust protocol workers, the register-proxy
 ; driver, TAP-Windows, firewall rules and the service.
-#define AppVersion "3.3.4"
+#define AppVersion "3.3.7"
 
 [Setup]
 AppId={{6C1F2E7A-4B8E-4E57-9C61-5E2B1D0A9F31}
@@ -126,7 +126,7 @@ Type: files; Name: "{autoprograms}\nekodrop - disable Clash TUN switching.lnk"
 [Run]
 ; Started as the signed-in user: the first start registers the Explorer
 ; "用 nekodrop 发送" menu, Send To and the notification protocol for that user.
-Filename: "{app}\nekodrop.exe"; Description: "{cm:StartNow}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShouldLaunchClient
+Filename: "{app}\nekodrop.exe"; Parameters: "{code:GetClientParameters}"; Description: "{cm:StartNow}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShouldLaunchClient
 
 [UninstallRun]
 Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--disable"; Flags: waituntilterminated skipifdoesntexist runhidden; RunOnceId: "nekodrop-clashegress"
@@ -152,6 +152,20 @@ begin
 end;
 
 // True when modules.json (written by install.ps1 just now) lists Clash TUN switching.
+// AC 3165 LAN-share-only installs keep the native Wi-Fi driver and skip AirDrop.
+function LanShareOnlyInstall: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\lan-share-only'));
+end;
+
+function GetClientParameters(Param: String): String;
+begin
+  if LanShareOnlyInstall then
+    Result := '--settings'
+  else
+    Result := '';
+end;
+
 function ClashModuleOn: Boolean;
 var
   Json: AnsiString;
@@ -161,7 +175,7 @@ end;
 
 function ShouldLaunchClient: Boolean;
 begin
-  Result := not InstallFailed and not ServiceDisabled;
+  Result := not InstallFailed and (not ServiceDisabled or LanShareOnlyInstall);
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -231,7 +245,7 @@ begin
         Log(Format('Could not enable the Clash TUN watcher (error %d).', [Code]));
     // The Wi-Fi recovery script disables the service; keep it that way (#199).
     if RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\NekoDropService', 'Start', StartType) and
-        (StartType = 4) then
+        (StartType = 4) and not LanShareOnlyInstall then
     begin
       ServiceDisabled := True;
       Log('NekoDropService is disabled. Skipping client launch.');
@@ -242,7 +256,8 @@ begin
     begin
       // Non-postinstall [Run] entries execute before this hook copies the new client.
       LaunchArgs := '--background';
-      if CommandLineHas('/SHOWAPP') then LaunchArgs := '';
+      if CommandLineHas('/SHOWAPP') then
+        if LanShareOnlyInstall then LaunchArgs := '--settings' else LaunchArgs := '';
       if not ExecAsOriginalUser(ExpandConstant('{app}\nekodrop.exe'), LaunchArgs,
           ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code) then
         Log(Format('Could not start the installed client (error %d).', [Code]));

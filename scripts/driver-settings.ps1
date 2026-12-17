@@ -26,8 +26,9 @@ $WinUsbSettings = @{
   PackageFiles = @('nekodrop_winusb.inf')
   CertSubject  = $DriverSettings.CertSubject
   CertFile     = $DriverSettings.CertFile
-  # 'vendor:device' USB IDs the INF matches (TP-Link RTL8832CU, C8852C die).
-  UsbIds       = @('2357:0150')
+  # 'vendor:device' USB IDs the radio drives (TP-Link RTL8832CU, C8852C die;
+  # Realtek RTL8821CU, Jaguar2 C8821C whose Wi-Fi function is interface MI_02).
+  UsbIds       = @('2357:0150', '0BDA:C820')
   TrustStores  = $DriverSettings.TrustStores
 }
 
@@ -64,8 +65,12 @@ function Get-WifiCard {
 # The USB adapter the radio drives over WinUSB, by its generic VID/PID with a
 # 4-hex boundary (a 5-digit PID can never match).
 function Get-WinUsbCard {
+  # A composite adapter (RTL8821CU 0BDA:C820) exposes its Wi-Fi function as MI_02;
+  # bind that interface, never the USB composite parent or its Bluetooth sibling.
   $pattern = '^USB\\(?:' + (($WinUsbSettings.UsbIds | ForEach-Object {
-                $v, $d = $_ -split ':'; "VID_$v&PID_$d" }) -join '|') + ')(?=&|\\|$)'
+                $v, $d = $_ -split ':'
+                if ($v -eq '0BDA' -and $d -eq 'C820') { "VID_$v&PID_$d&MI_02" } else { "VID_$v&PID_$d" }
+              }) -join '|') + ')(?=&|\\|$)'
   Get-PnpDevice -PresentOnly |
     Where-Object { $_.InstanceId -match $pattern } |
     Select-Object -First 1
@@ -81,9 +86,10 @@ function Get-WifiCardHardwareId {
 function Get-WinUsbCardHardwareId {
   $card = Get-WinUsbCard
   if (-not $card) { return $null }
-  # The generic ID the INF matches: USB\VID_2357&PID_0150 (no REV/interface).
-  if ($card.InstanceId -match '^USB\\VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})') {
-    return ("USB\VID_$($Matches[1])&PID_$($Matches[2])").ToUpper()
+  # The hardware ID the INF matches: the interface ID for a composite adapter
+  # (USB\VID_0BDA&PID_C820&MI_02) and the generic ID for a single-function one.
+  if ("$($card.InstanceId)" -match '^(USB\\VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4}(?:&MI_[0-9A-Fa-f]{2})?)(?:&|\\|$)') {
+    return $Matches[1].ToUpper()
   }
   return $null
 }

@@ -14,7 +14,9 @@ fn command(plugin: &str, source: &str, action: &Value, peer: Option<&str>) -> Va
 pub(super) struct BarTip(pub(super) String);
 impl Render for BarTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // Tooltips are painted after GPUI clears the parent text style.
         div()
+            .font_family(ui_face())
             .max_w(px(340.))
             .p(px(8.))
             .rounded_md()

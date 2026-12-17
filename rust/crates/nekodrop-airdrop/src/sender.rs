@@ -506,9 +506,6 @@ impl SendWatch {
     }
 
     pub fn progress(&self, done: u64) {
-        if let Some(cb) = self.on_progress.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            cb();
-        }
         let now = Instant::now();
         {
             let mut s = self.said.lock().unwrap_or_else(|e| e.into_inner());
@@ -516,6 +513,9 @@ impl SendWatch {
                 return;
             }
             *s = Some(now);
+        }
+        if let Some(cb) = self.on_progress.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            cb();
         }
         self.state("sending", Some(done.min(self.total)), None, None);
     }
@@ -604,20 +604,26 @@ fn link_ask_body(sender_name: &str, urls: &[String], transfer_id: &str) -> plist
     dict
 }
 
+// Pack the length and CRLF into the existing upload allocation. Separate
+// writes of these few bytes create tiny TLS records with TCP_NODELAY.
+const HEADROOM: usize = 2 * std::mem::size_of::<usize>() + 2;
+
+fn frame_chunk(buf: &mut Vec<u8>) -> &[u8] {
+    let len = buf.len() - HEADROOM;
+    debug_assert!(len > 0);
+    let header = format!("{len:x}\r\n");
+    let start = HEADROOM - header.len();
+    buf[start..HEADROOM].copy_from_slice(header.as_bytes());
+    buf.extend_from_slice(b"\r\n");
+    &buf[start..]
+}
+
 async fn write_chunk<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     conn: &mut Conn<S>,
-    data: &[u8],
+    buf: &mut Vec<u8>,
     watch: &SendWatch,
 ) -> Result<(), DeliverError> {
-    if data.is_empty() {
-        return Ok(());
-    }
-    let prefix = format!("{:x}\r\n", data.len());
-    let fut = tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, async {
-        conn.write_all(prefix.as_bytes()).await?;
-        conn.write_all(data).await?;
-        conn.write_all(b"\r\n").await
-    });
+    let fut = tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, conn.write_all(frame_chunk(buf)));
     tokio::select! {
         r = fut => match r {
             Ok(Ok(())) => Ok(()),
@@ -722,7 +728,8 @@ pub async fn deliver(
 
     let started = Instant::now();
     let broken = |e: cpio::CpioError| DeliverError::Failed { reached: true, detail: e.0 };
-    let mut wire_buf = Vec::with_capacity(CHUNK_FLUSH_BYTES * 2);
+    let mut wire_buf = Vec::with_capacity(IO_BLOCK_BYTES + CHUNK_FLUSH_BYTES + 1024);
+    wire_buf.resize(HEADROOM, 0);
     let mut read_buf = vec![0u8; IO_BLOCK_BYTES];
     let mut packed = packer.start(&mut wire_buf).map_err(broken)?;
 
@@ -752,17 +759,17 @@ pub async fn deliver(
             remaining -= n as u64;
             packed += packer.data(&read_buf[..n], &mut wire_buf);
             watch.progress(packed);
-            if wire_buf.len() >= CHUNK_FLUSH_BYTES {
-                write_chunk(&mut conn, &wire_buf, watch).await?;
-                wire_buf.clear();
+            if wire_buf.len() >= HEADROOM + CHUNK_FLUSH_BYTES {
+                write_chunk(&mut conn, &mut wire_buf, watch).await?;
+                wire_buf.truncate(HEADROOM);
             }
         }
     }
 
     packed += packer.finish(&mut wire_buf).map_err(broken)?;
     watch.progress(packed);
-    if !wire_buf.is_empty() {
-        write_chunk(&mut conn, &wire_buf, watch).await?;
+    if wire_buf.len() > HEADROOM {
+        write_chunk(&mut conn, &mut wire_buf, watch).await?;
     }
 
     tokio::select! {
@@ -883,6 +890,21 @@ pub async fn deliver_urls(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_reuses_one_frame_without_stale_prefix_or_trailer() {
+        let mut buf = vec![0; HEADROOM];
+        for n in [15, 16, IO_BLOCK_BYTES + 32, 1, 0xffff, 0x10000] {
+            buf.resize(HEADROOM + n, 0xa5);
+            let frame = frame_chunk(&mut buf);
+            let prefix = format!("{n:x}\r\n");
+            assert!(frame.starts_with(prefix.as_bytes()));
+            assert_eq!(frame.len(), prefix.len() + n + 2);
+            assert!(frame[prefix.len()..prefix.len() + n].iter().all(|b| *b == 0xa5));
+            assert!(frame.ends_with(b"\r\n"));
+            buf.truncate(HEADROOM);
+        }
+    }
     use base64::Engine;
 
     #[test]

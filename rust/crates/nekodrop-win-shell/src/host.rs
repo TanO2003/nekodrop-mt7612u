@@ -1287,6 +1287,13 @@ fn run(
                     _ => {}
                 }
             }
+            // A queued drop or pinned panel must not survive uninstallation.
+            if !settings.drag_float_window && probe.is_none() {
+                show = show.filter(|k| matches!(k, Panel::Menu | Panel::Modes));
+                if show.is_none() && panel.as_ref().is_some_and(|p| !matches!(p.kind, Panel::Menu | Panel::Modes)) {
+                    hide = true;
+                }
+            }
             if let Some(kind) = show {
                 if !matches!(kind, Panel::Menu | Panel::Modes) && !registered {
                     registered = RegisterDragDrop(hwnd, &target).is_ok();

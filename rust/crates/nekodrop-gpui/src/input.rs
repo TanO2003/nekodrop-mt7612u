@@ -301,6 +301,7 @@ impl Render for Edit {
         };
         let (left, right) = (offset(selection.start), offset(selection.end));
         div()
+            .font_family(ui_face())
             .id("entry")
             .size_full()
             .flex()

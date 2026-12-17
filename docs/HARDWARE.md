@@ -42,6 +42,7 @@ a card or administrator rights.
 | Qualcomm (FastConnect 6800/6900/7800), Atheros | `17CB:*` `168C:*` | low | No user-mode Windows driver path. |
 | Broadcom | `14E4:*` | very low | No open driver path on Windows. |
 | **Realtek RTL8832CU / RTL8852CU USB** (C8852C die) | `USB\VID_2357&PID_0150` | **built-in, experimental (on demand)** | The RTL USB radio (`nekodrop-radio-rtl.exe --usb 2357:0150`) drives the C8852C die over libusb/WinUSB, with no PCIe register proxy and no BAR. Needs a WinUSB binding (administrator); the card is offline while AirDrop has it and is handed back to the Realtek/TP-Link driver afterwards. |
+| **Realtek RTL8821CU USB** (Jaguar2 C8821C) | `USB\VID_0BDA&PID_C820&MI_02` | **built-in, experimental (on demand)** | The same RTL USB radio (`nekodrop-radio-rtl.exe --usb 0bda:c820`) reaches devourer's Jaguar2 HAL by the SYS_CFG2 chip-id 0x09. 1T1R, 40 MHz HT MCS7/40 on 5 GHz (20 MHz on 2.4 GHz), one spatial stream in `awdld`; `DEVOURER_JAGUAR2_8821C` and the RTL8821CU bring-up fixes come from `scripts/patch-radio-8821cu.py`. WinUSB on the MI_02 function, no BAR. |
 | Other USB adapters | `USB\VID_*` | not planned | The register proxy and the DMA code are PCIe only; other USB chips need their own transport. |
 
 ### Realtek RTL8852CE

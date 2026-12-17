@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       rebuild:
-        description: Publish a new USB build even if upstream is already merged
+        description: Build the selected revision without merging new upstream commits (only main publishes)
         type: boolean
         default: false
 
@@ -146,7 +146,12 @@ jobs:
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$BASE"
           asset="dist/nekodrop-${VERSION}-setup.exe"
           digest=$(sha256sum "$asset" | cut -d ' ' -f1)
-          printf 'MT7612U USB-only Windows build. Requires the USB adapter already bound to WinUSB.\n\nUpstream: %s\n\nBuild commit: %s\n\nSHA-256: `%s`\n\nThe fork installer is unsigned.\n' "$UPSTREAM" "$REVISION" "$digest" > release-notes.md
+          printf 'MT7612U USB 专用版 · Rust / GPUI\n\n仅支持已绑定 WinUSB 的 0E8D:7612。保留 Windows 内置 Wi-Fi，不安装 PCI 驱动或 TAP。安装包未签名。已通过离线自测，仍需真机验证。\n\nUpstream: %s\n\nBuild commit: %s\n\nSHA-256: `%s`\n' "$UPSTREAM" "$REVISION" "$digest" > release-notes.md
+          git show "$REVISION:CHANGELOG.md" > upstream-changelog.md
+          heading=$(grep -m1 -F "## v${VERSION%.*} " upstream-changelog.md)
+          printf '\n%s\n' "$heading" >> release-notes.md
+          channel=--prerelease
+          if [[ "$heading" == *"(Stable"* ]]; then channel=--latest; fi
           git push origin "$REVISION:refs/heads/main"
           gh release create "v$VERSION" "$asset" --repo "$GITHUB_REPOSITORY" \
-            --target "$REVISION" --latest --title "nekodrop $VERSION · MT7612U USB" --notes-file release-notes.md
+            --target "$REVISION" "$channel" --title "nekodrop $VERSION · MT7612U USB" --notes-file release-notes.md

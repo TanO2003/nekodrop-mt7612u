@@ -487,6 +487,20 @@ inline size_t build_qos_data(const uint8_t *in, size_t length, uint8_t tid, uint
   return out.size();
 }
 
+/* Apple peers are QoS STAs and send every AWDL data frame as QoS Data: unicast
+ * on TID 0, multicast on TID 6. iPadOS 26.4 on Apple N1 drops plain Data, so a
+ * plain frame from awdld goes out the same way: unicast on the peer's QoS
+ * sequence `unicast_seq`, multicast keeping awdld's own sequence number. The
+ * new length, or 0 if `in` is not plain data. */
+inline size_t build_apple_qos_data(const uint8_t *in, size_t length, uint16_t unicast_seq,
+                                   std::vector<uint8_t> &out) {
+  if (length < 24) return 0;
+  const bool multicast = (in[4] & 1u) != 0;
+  const uint16_t seq =
+      multicast ? static_cast<uint16_t>((in[22] | (in[23] << 8)) >> 4) : unicast_seq;
+  return build_qos_data(in, length, static_cast<uint8_t>(multicast ? 6u : 0u), seq, out);
+}
+
 /* The A-MPDU path only while a bulk send runs: short exchanges such as a
  * connection's setup stay on the monitor queue, where the host resends a
  * frame lost while the peer is away (the firmware's aggregate queue does

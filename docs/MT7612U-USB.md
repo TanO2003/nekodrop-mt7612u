@@ -75,8 +75,10 @@ Install a fork release once to switch the client to the fork's update channel.
 The client checks the SHA-256 published by GitHub before running an update.
 
 The fork checks upstream `main` every six hours. A clean merge is built on a
-Windows runner before it is pushed or released. Merge conflicts fail the job
-and keep the last release available. The fork maintains its own workflows.
+Windows runner before it is pushed or released. Scheduled conflicts produce a
+warning and list the affected paths in the summary. The build and publish
+jobs are skipped. Manual sync fails on conflicts. Select rebuild to build
+the checked-out revision without pulling additional changes into the release.
 Releases use the upstream three-part version followed by the workflow run
 number. The installer is unsigned.
 

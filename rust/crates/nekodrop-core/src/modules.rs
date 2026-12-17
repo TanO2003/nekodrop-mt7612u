@@ -65,7 +65,7 @@ impl Modules {
 /// Loaded enabled-module state from `{app}\modules.json`.
 ///
 /// When `modules.json` is missing or unreadable (dev builds / legacy installs),
-/// `managed` is `false` and every built-in module counts as enabled.
+/// `managed` is `false` and legacy modules remain enabled; Apple ID Plus requires explicit installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnabledModules {
     installed: Option<HashSet<String>>,
@@ -80,7 +80,7 @@ impl Default for EnabledModules {
 }
 
 impl EnabledModules {
-    /// Unmanaged state (no `modules.json`): every built-in module is considered enabled.
+    /// Unmanaged state (no `modules.json`): keep legacy modules, not opt-in account helpers.
     pub fn unmanaged() -> Self {
         Self {
             installed: None,
@@ -103,10 +103,10 @@ impl EnabledModules {
         self.clash_auto = on;
     }
 
-    /// True when `module` is listed in `modules.json` (or the install is unmanaged).
+    /// True when `module` is listed in `modules.json` (or is a legacy module on an unmanaged install).
     pub fn listed(&self, module: &str) -> bool {
         match &self.installed {
-            None => true,
+            None => !module.eq_ignore_ascii_case(Modules::APPLE_ID_PLUS),
             Some(set) => set.contains(&module.to_ascii_lowercase()),
         }
     }
@@ -443,7 +443,7 @@ fn manifest_fits_running(manifest: &PluginManifest, running: &NumericVersion) ->
 }
 
 /// Loads `{app}\modules.json`. Missing or unreadable files return an unmanaged
-/// [`EnabledModules`] where every built-in module counts as enabled.
+/// [`EnabledModules`] that preserves legacy modules only.
 pub fn load_enabled_modules(path: &Path) -> EnabledModules {
     let Ok(text) = fs::read_to_string(path) else {
         return EnabledModules::unmanaged();
@@ -763,7 +763,7 @@ mod tests {
         let state = load_enabled_modules(&dir.join("modules.json"));
         assert!(!state.is_managed());
         for m in Modules::ALL {
-            assert!(state.has(m), "unmanaged install should enable {m}");
+            assert_eq!(state.has(m), *m != Modules::APPLE_ID_PLUS, "{m}");
         }
         assert_eq!(state.resolve_view(Some("grid")), "grid");
     }
@@ -808,11 +808,33 @@ mod tests {
         assert!(!settings.finder_look);
         assert!(!settings.apple_id_plus_on);
 
-        // Corrupt JSON falls back to unmanaged (everything enabled).
+        // Legacy modules survive a corrupt file; optional account helpers must not.
         fs::write(&path, "{ not valid json").unwrap();
         let broken = load_enabled_modules(&path);
         assert!(!broken.is_managed());
         assert!(broken.has(Modules::HUAWEI));
+        assert!(!broken.has("AppleIdPlus"));
+    }
+
+    #[test]
+    fn plus_requires_a_valid_install_and_independent_consent() {
+        let dir = test_dir("plus-opt-in");
+        let path = dir.join("modules.json");
+        let mut settings = Settings { apple_id_on: true, ..Settings::default() };
+        save_enabled_modules(&path, &["radar", Modules::APPLE_ID_PLUS]).unwrap();
+        let installed = load_enabled_modules(&path);
+        installed.apply_to_settings(&mut settings);
+        assert!(!settings.apple_id_plus_on);
+        settings.apple_id_plus_on = true;
+        installed.apply_to_settings(&mut settings);
+        assert!(settings.apple_id_plus_on);
+        save_enabled_modules(&path, &["radar"]).unwrap();
+        load_enabled_modules(&path).apply_to_settings(&mut settings);
+        assert!(settings.apple_id_on && !settings.apple_id_plus_on);
+        settings.apple_id_plus_on = true;
+        fs::remove_file(&path).unwrap();
+        load_enabled_modules(&path).apply_to_settings(&mut settings);
+        assert!(settings.apple_id_on && !settings.apple_id_plus_on);
     }
 
     // ---- ModuleDialog & ModuleDialogGate tests (matching PluginSelfTest.cs) ----

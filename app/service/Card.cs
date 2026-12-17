@@ -114,17 +114,26 @@ public static class Card
                 {
                     var id = InstanceId(set, ref data);
                     if (instanceId is not null && !id.Equals(instanceId, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (UsbInterfaceChild(id)) continue;
+                    // Only skip interface children while enumerating: the parent is
+                    // matched and redirected to the Wi-Fi function. With an explicit
+                    // instance filter, the request itself may be the MI_02 function
+                    // the WinUSB package binds, and Find(instance) must see it start.
+                    if (instanceId is null && UsbInterfaceChild(id)) continue;
                     // Only active profiles: cards listed for diagnostics only are never taken.
                     var profile = CardCatalog.MatchActive(id);
                     if (profile is null && manual is null && manualHw.Length > 0 &&
                         id.StartsWith(manualHw, StringComparison.OrdinalIgnoreCase) &&
                         (id.Length == manualHw.Length || id[manualHw.Length] is '&' or '\\'))
                     {
-                        if (CardCatalog.ManualProfile(id, manualModel) is { } mp) manual = Describe(set, ref data, id, mp);
+                        if (CardCatalog.ManualProfile(id, manualModel) is { } mp &&
+                            !TryFindUsbFunction(set, mp, out manual))
+                            manual = Describe(set, ref data, id, mp);
                         continue;
                     }
                     if (profile is null) continue;
+                    // A composite USB adapter (RTL8821CU 0BDA:C820): drive and bind its
+                    // Wi-Fi function (USB interface MI_02), not the composite parent.
+                    if (TryFindUsbFunction(set, profile, out var function)) return function;
                     return Describe(set, ref data, id, profile);
                 }
             }
@@ -204,13 +213,51 @@ public static class Card
         finally { CloseHandle(h); }
     }
 
+    /// <summary>
+    /// The hardware ID Windows binds a driver to: a USB interface function's own ID
+    /// ("USB\VID_0BDA&PID_C820&MI_02"), otherwise the profile's ID.
+    /// </summary>
+    static string BindingHardwareId(string instanceId, AdapterProfile profile)
+    {
+        if (instanceId.StartsWith("USB\\", StringComparison.OrdinalIgnoreCase))
+        {
+            var slash = instanceId.IndexOf('\\', 4);
+            if (slash > 0) return instanceId.Substring(0, slash).ToUpperInvariant();
+        }
+        return profile.HardwareId;
+    }
+
+    /// <summary>
+    /// For the composite Realtek RTL8821CU (0BDA:C820) the Wi-Fi function is the
+    /// USB interface MI_02; returns its Info (instance, binding ID) when present.
+    /// Other adapters (and single-function USB cards) return false.
+    /// </summary>
+    static bool TryFindUsbFunction(IntPtr set, AdapterProfile profile, out Info? info)
+    {
+        info = null;
+        if (profile.Bus != CardCatalog.UsbBus || profile.VendorId != "0BDA" || profile.DeviceId != "C820") return false;
+        const string prefix = "USB\\VID_0BDA&PID_C820&MI_02";
+        var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+        for (uint j = 0; SetupDiEnumDeviceInfo(set, j, ref data); j++)
+        {
+            var cid = InstanceId(set, ref data);
+            if (cid.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                (cid.Length > prefix.Length && cid.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && cid[prefix.Length] == '\\'))
+            {
+                info = Describe(set, ref data, cid, profile);
+                return true;
+            }
+        }
+        return false;
+    }
+
     static Info Describe(IntPtr set, ref SP_DEVINFO_DATA data, string id, AdapterProfile profile)
     {
         var service = RegistryProperty(set, ref data, SPDRP_SERVICE);
         var (inf, provider, interfaceId) = DriverInfo(id);
         const uint DN_STARTED = 0x8;
         bool hasStatus = CM_Get_DevNode_Status(out var status, out var problem, data.DevInst, 0) == 0;
-        return new Info(id, profile.HardwareId, service, inf, profile, provider, problem, interfaceId,
+        return new Info(id, BindingHardwareId(id, profile), service, inf, profile, provider, problem, interfaceId,
                         hasStatus && (status & DN_STARTED) != 0);
     }
 

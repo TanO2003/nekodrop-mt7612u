@@ -36,6 +36,11 @@ if ($LASTEXITCODE -ne 0) { throw 'RTL8822CE patch failed' }
 & python -I "$PSScriptRoot\patch-radio-win10.py" $winawdl
 if ($LASTEXITCODE -ne 0) { throw 'RTL Windows 10 patch failed' }
 
+# RTL8821CU (0BDA:C820): Jaguar2 C8821C over USB, plus the 8821CU bring-up fixes
+# this project's DropBridge work found in devourer (DLFW poll budget, power tracking).
+& python -I "$PSScriptRoot\patch-radio-8821cu.py" $winawdl
+if ($LASTEXITCODE -ne 0) { throw 'RTL8821CU patch failed' }
+
 $vcpkgCandidates = New-Object System.Collections.Generic.List[string]
 foreach ($c in $env:VCPKG_ROOT, $env:VCPKG_INSTALLATION_ROOT, 'C:\vcpkg') {
   if ($c) { $vcpkgCandidates.Add($c) }

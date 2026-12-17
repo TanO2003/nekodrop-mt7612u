@@ -55,6 +55,8 @@ $SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '
 # call a device wireless by its vendor alone: Intel and Realtek make Ethernet
 # chips too (10EC:8168, 8086:15xx), which must not show up here.
 $WifiChips = @{
+  # Intel AC 3165 cannot run AWDL; LAN protocols can use Windows' native Wi-Fi driver.
+  '8086:3165' = @('lan-share-only', 'Intel Dual Band Wireless-AC 3165')
   # Intel cards cards.h knows but cannot run: no firmware upstream.
   '8086:2720' = @('intel-fw', 'Intel QnJ')
   '8086:2726' = @('intel-fw', 'Intel SnJ')
@@ -67,7 +69,6 @@ $WifiChips = @{
   '8086:08B4' = @('intel-old', 'Intel Wireless-AC 3160')
   '8086:095A' = @('intel-old', 'Intel Wireless-AC 7265')
   '8086:095B' = @('intel-old', 'Intel Wireless-AC 7265')
-  '8086:3165' = @('intel-old', 'Intel Wireless-AC 3165')
   '8086:3166' = @('intel-old', 'Intel Wireless-AC 3165')
   '8086:24FB' = @('intel-old', 'Intel Wireless-AC 3168')
   '8086:24F3' = @('intel-old', 'Intel Wireless-AC 8260')
@@ -94,6 +95,7 @@ $WifiChips = @{
   '10EC:B85B' = @('supported-rtl', 'Realtek RTL8852BE')
   '10EC:B851' = @('rtl', 'Realtek RTL8851BE')
   '10EC:8922' = @('supported-rtw89', 'Realtek RTL8922AE')
+  '10EC:892B' = @('supported-rtw89', 'Realtek RTL8922AE-VS')
   '10EC:C822' = @('supported-rtl', 'Realtek RTL8822CE (experimental)')
   '10EC:B822' = @('rtl', 'Realtek RTL8822BE')
   '10EC:C821' = @('rtl', 'Realtek RTL8821CE')
@@ -134,10 +136,13 @@ $WifiChips = @{
   # TP-Link USB adapters (Realtek silicon under TP-Link's own USB VID), driven
   # over libusb/WinUSB. The RTL8832CU is the C8852C die the RTL backend runs.
   '2357:0150' = @('supported-rtl-usb', 'TP-Link RTL8832CU (USB)')
+  # Realtek RTL8821CU (USB 0BDA:C820, MI_02 WLAN function, Jaguar2 C8821C).
+  '0BDA:C820' = @('supported-rtl-usb', 'Realtek RTL8821CU (USB, experimental)')
 }
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
   'supported'     = @('supported by nekodrop', '')
+  'lan-share-only' = @('not supported for AirDrop; LAN-share-only mode is available', 'Keep the Windows Wi-Fi driver. Xiaomi HyperOS Share uses the normal LAN; nekodrop must not take over this card.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7925' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek MT7925 backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7927' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in MediaTek MT7927 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
@@ -178,7 +183,12 @@ function Classify-WifiCard([string]$InstanceId, [string]$FriendlyName = '') {
     # A USB adapter nekodrop drives (its ID is in the table with a supported
     # kind); every other USB adapter stays unsupported.
     $key = $vendor + ':' + $device
-    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*') {
+    # 0BDA:C820 is composite: MI_02 is the WLAN function; MI_00 is Bluetooth
+    # and any other interface must not be classified as the Wi-Fi card.
+    $usbFunction = ''
+    if ($id -match '&MI_([0-9A-F]{2})(?=&|\\|$)') { $usbFunction = $Matches[1] }
+    $wifiFunction = -not ($key -eq '0BDA:C820' -and $usbFunction -and $usbFunction -ne '02')
+    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*' -and $wifiFunction) {
       $kind = $WifiChips[$key][0]; $chip = $WifiChips[$key][1]
     } else { $kind = 'usb' }
   }
@@ -225,7 +235,7 @@ function Test-KnownWifiId([string]$InstanceId) {
 # The supported-card check: exact Intel, Realtek, MediaTek and TP-Link USB IDs,
 # with a 4-hex boundary so a 5-digit device ID (e.g. DEV_43F01, DEV_C8520 or
 # PID_01500) can never match.
-$SupportedCardPattern = '^(?:PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\VID_2357&PID_0150)(?=&|\\|$)'
+$SupportedCardPattern = '^(?:PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922|892B)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\(?:VID_2357&PID_0150|VID_0BDA&PID_C820))(?=&|\\|$)'
 # 8086:7740 is the Arrow Lake CNVi slot. Which radio module sits on it (AX203
 # HR, AX211 GF, BE201/BE211 Wi-Fi 7) the radio only reads at bring-up, so the
 # card failed there with "unsupported card: Bz with RF type ..." (#30). Intel's
@@ -240,9 +250,18 @@ function Format-CnviWifi7Message($dev) {
   $name = (ConvertTo-AsciiText "$($dev.FriendlyName)").Trim()
   return "This PC's Intel card ($name, PCI\VEN_8086&DEV_7740) carries a Wi-Fi 7 radio. On this ID nekodrop runs only the AX203, AX211 and BE201 radios; nekodrop cannot run here."
 }
+function Test-NonWifiRtl8821Function([string]$InstanceId) {
+  return ("$InstanceId" -match '^USB\\VID_0BDA&PID_C820&MI_(?!02(?=&|\\|$))[0-9A-F]{2}(?=&|\\|$)')
+}
 function Test-SupportedWifiCard($dev) {
-  return ($dev.InstanceId -match $SupportedCardPattern -and -not (Test-UnportedCnviRadio $dev) -and
+  return ($dev.InstanceId -match $SupportedCardPattern -and -not (Test-NonWifiRtl8821Function $dev.InstanceId) -and
+          -not (Test-UnportedCnviRadio $dev) -and
           -not (Test-UnportedBe211 $dev.InstanceId $dev.FriendlyName))
+}
+
+# AC 3165 is not an AirDrop/AWDL card; use the native Windows Wi-Fi driver for LAN sharing.
+function Test-LanShareOnlyWifiCard($dev) {
+  return ($null -ne $dev -and "$($dev.InstanceId)" -match '^PCI\\VEN_8086&DEV_3165(?=&|\\|$)')
 }
 $Be211UnsupportedMessage = 'This PC has an Intel BE211 (PCI\VEN_8086&DEV_A840). It uses a WH radio and different firmware from the BE201; nekodrop does not support it.'
 $NoSupportedCard = 'This PC has no Wi-Fi card nekodrop supports (Intel AX201, AX200, AX203, AX210, AX211, AX411, 9560 on Qu, BE200/BE201 (experimental), Realtek RTL8852BE/RTL8852CE/RTL8922AE, or MediaTek MT7902/MT7920/MT7921/MT7922/MT7925/MT7927 (experimental)); nekodrop cannot run here.'
@@ -390,6 +409,15 @@ function Resolve-NekoModules([string]$Spec) {
 }
 
 # Walk the installation, not any junction or symbolic link inside it.
+# The AC 3165 LAN-only path includes Xiaomi Share without removing other selected modules.
+function Get-LanShareModules([string]$Spec) {
+  $resolved = Resolve-NekoModules $Spec
+  $selected = @($resolved.Chosen)
+  if ($selected -notcontains 'xiaomi') { $selected += 'xiaomi' }
+  $resolved = Resolve-NekoModules ($selected -join ',')
+  return @($resolved.Chosen)
+}
+
 function Get-NekoPayloadFiles([string]$Root) {
   $pending = New-Object 'System.Collections.Generic.Stack[string]'
   $pending.Push([IO.Path]::GetFullPath($Root))
@@ -623,7 +651,7 @@ if ($SelfTest) {
   function Ascii([string]$s) { return ("$s" -cmatch '^[\x09\x0A\x0D\x20-\x7E]*$') }
 
   # Exact supported IDs with a 4-hex boundary.
-  if ($SupportedCardPattern -ne '^(?:PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\VID_2357&PID_0150)(?=&|\\|$)') {
+  if ($SupportedCardPattern -ne '^(?:PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922|892B)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\(?:VID_2357&PID_0150|VID_0BDA&PID_C820))(?=&|\\|$)') {
     $fail += "supported-card pattern changed: $SupportedCardPattern"
   }
   foreach ($mtkDev in '7902', '7920', '7961', '0608', '7922', '0616') {
@@ -690,6 +718,22 @@ if ($SelfTest) {
   if (Test-KnownWifiId 'USB\VID_0BDA&PID_8812') { $fail += 'an unsupported USB adapter listed as known Wi-Fi' }
   $usbDev = Dev 'USB\VID_2357&PID_0150\00E04C000001' 'TP-Link RTL8832CU Wireless LAN 802.11ac USB NIC'
   if (-not (Test-SupportedWifiCard $usbDev)) { $fail += '2357:0150 USB not accepted as a supported card' }
+  # The Realtek RTL8821CU USB adapter (0BDA:C820, MI_02 WLAN function): accepted in
+  # all forms, with a 4-hex boundary.
+  foreach ($ok8821 in 'USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002', 'USB\VID_0BDA&PID_C820\123456', 'USB\VID_0BDA&PID_C820', 'usb\vid_0bda&pid_c820&mi_02') {
+    if ($ok8821 -notmatch $SupportedCardPattern) { $fail += "$ok8821 not accepted" }
+    $rc8821 = Classify-WifiCard $ok8821
+    if ($rc8821.Kind -ne 'supported-rtl-usb' -or $rc8821.Chip -ne 'Realtek RTL8821CU (USB, experimental)') { $fail += "$ok8821 classified as $($rc8821.Kind) / $($rc8821.Chip)" }
+  }
+  if ((Classify-WifiCard 'USB\VID_0BDA&PID_C8200\1').Kind -eq 'supported-rtl-usb') { $fail += '5-digit PID C8200 matched as RTL8821CU' }
+  if ((Classify-WifiCard 'USB\VID_0BDA&PID_C821\1').Kind -eq 'supported-rtl-usb') { $fail += 'PID C821 matched as RTL8821CU' }
+  if (-not (Test-KnownWifiId 'USB\VID_0BDA&PID_C820&MI_02')) { $fail += '0BDA:C820 not found as Wi-Fi by its ID' }
+  $usb8821Dev = Dev 'USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002' 'Realtek RTL8821CU Wireless LAN 802.11ac USB NIC'
+  if (-not (Test-SupportedWifiCard $usb8821Dev)) { $fail += '0BDA:C820 USB not accepted as a supported card' }
+  # MI_00 is the RTL8821CU Bluetooth function, not its WLAN function.
+  $usb8821Bt = Dev 'USB\VID_0BDA&PID_C820&MI_00\7&1D92DF5B&0&0000' 'Realtek Bluetooth Adapter' 'Bluetooth'
+  if ((Classify-WifiCard $usb8821Bt.InstanceId $usb8821Bt.FriendlyName).Kind -like 'supported*') { $fail += '0BDA:C820 Bluetooth MI_00 classified as Wi-Fi' }
+  if (Test-SupportedWifiCard $usb8821Bt) { $fail += '0BDA:C820 Bluetooth MI_00 accepted as a Wi-Fi card' }
   foreach ($no in 'PCI\VEN_8086&DEV_43F01&SUBSYS_00748086', 'PCI\VEN_8086&DEV_272B1&SUBSYS_00F48086', 'PCI\VEN_10EC&DEV_C8520&SUBSYS_C85210EC', 'PCI\VEN_10EC&DEV_B8520&SUBSYS_B85217AA', 'PCI\VEN_10EC&DEV_89220&SUBSYS_892210EC', 'PCI\VEN_10EC&DEV_8852&SUBSYS_885217AA', 'PCI\VEN_10EC&DEV_8168&SUBSYS_86771043', 'PCI\VEN_8086&DEV_15F3&SUBSYS_00008086') {
     if ($no -match $SupportedCardPattern) { $fail += "$no accepted as supported" }
   }
@@ -911,6 +955,14 @@ if ($SelfTest) {
   if (($mods.Chosen -join ',') -ne 'radar') { $fail += "modules empty: $($mods.Chosen -join ',')" }
   $mods = Resolve-NekoModules 'grid, HuaweiShare,bogus'
   if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
+  $ac3165 = Dev 'PCI\VEN_8086&DEV_3165&SUBSYS_44108086&REV_79' 'Intel(R) Dual Band Wireless-AC 3165'
+  if (-not (Test-LanShareOnlyWifiCard $ac3165) -or (Test-SupportedWifiCard $ac3165) -or
+      (Classify-WifiCard $ac3165.InstanceId $ac3165.FriendlyName).Kind -ne 'lan-share-only') {
+    $fail += 'Intel AC 3165 must be LAN-share-only, never AirDrop-supported'
+  }
+  if (Test-LanShareOnlyWifiCard (Dev 'PCI\VEN_8086&DEV_31650&SUBSYS_44108086' 'Intel AC 3165')) { $fail += '5-digit DEV_31650 matched as AC 3165' }
+  if (((Get-LanShareModules '') -join ',') -ne 'xiaomi,radar') { $fail += 'LAN-only install does not include Xiaomi Share' }
+  if (((Get-LanShareModules 'quickshare,radar') -join ',') -ne 'quickshare,xiaomi,radar') { $fail += 'LAN-only install did not preserve selected modules' }
   # -Modules auto: an update never takes away what an install had.
   $autoDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-auto-selftest-$PID"
   New-Item -ItemType Directory -Force $autoDir | Out-Null
@@ -1065,6 +1117,7 @@ function Step($what, [scriptblock]$do) {
   if (-not $DryRun) { & $do }
 }
 
+$lanShareOnly = $false
 $usb = Get-PnpDevice -PresentOnly | Where-Object {
   $_.InstanceId -match '^USB\\VID_0E8D&PID_7612\\' -and $_.Status -eq 'OK' -and
   (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service).Data -eq 'WinUSB'
@@ -1113,6 +1166,7 @@ if ("$Modules".Trim() -eq 'auto') {
   $Modules = $auto.Spec
   "  modules: $($auto.Why)"
 }
+if ($lanShareOnly) { $Modules = (Get-LanShareModules $Modules) -join ',' }
 $moduleSet = Resolve-NekoModules $Modules
 "  modules: $(if ($moduleSet.Chosen) { $moduleSet.Chosen -join ', ' } else { '(none)' })"
 Step "copy to $Target" {
@@ -1153,6 +1207,11 @@ Step "copy to $Target" {
   # Record which modules are on for the client (Modules.cs) and the plugin store.
   $modulesJson = [ordered]@{ modules = @($moduleSet.Chosen) } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path $Target 'modules.json'), $modulesJson, (New-Object Text.UTF8Encoding $false))
+  if ($lanShareOnly) {
+    [IO.File]::WriteAllText((Join-Path $Target 'lan-share-only'), 'Intel AC 3165: Windows native Wi-Fi; LAN share protocols only; AirDrop radio disabled.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
+  } else {
+    Remove-Item -LiteralPath (Join-Path $Target 'lan-share-only') -Force -ErrorAction SilentlyContinue
+  }
   # shell\ in the stage holds signtool.exe and its side-by-side SDK DLLs (~5.6 MB)
   # used only while installing below; the client only needs nekodrop-shell.msix.
   $srcMsix = Join-Path $Source 'shell\nekodrop-shell.msix'
@@ -1200,7 +1259,6 @@ Step "copy to $Target" {
   }
 }
 
-'Driver'
 # No driver binding, local driver certificate or TAP installation for USB.
 Step 'firewall: AirDrop (link-local), OPPO Share, LocalSend, Quick Share, Huawei and Xiaomi Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
@@ -1240,6 +1298,7 @@ Step 'firewall: AirDrop (link-local), OPPO Share, LocalSend, Quick Share, Huawei
   New-NetFirewallRule @lan -DisplayName 'nekodrop Huawei Share discovery' -Protocol UDP -LocalPort 5684 | Out-Null
   # Xiaomi Share / ShareMe (experimental, opt-in): QR-paired TCP control and file host.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Xiaomi Share' -Protocol TCP -LocalPort '38181-38200' | Out-Null
+  New-NetFirewallRule @lan -DisplayName 'nekodrop Xiaomi Share discovery' -Protocol UDP -LocalPort 5353 | Out-Null
   # HyperOS phones connect back to a UDP and a TCP port that the worker picks for each transfer (#487).
   foreach ($xiaomiExe in (Join-Path $Target 'nekodrop-engine.exe'), (Join-Path $Target 'nekodrop-xiaomi.exe')) {
     if (Test-Path -LiteralPath $xiaomiExe) {
@@ -1248,6 +1307,18 @@ Step 'firewall: AirDrop (link-local), OPPO Share, LocalSend, Quick Share, Huawei
   }
 }
 
+
+# Never write service.json. Preserve disabled or manual startup choices.
+$restoreAuto = Join-Path $LogDir 'lan-share-restore-auto'
+if ($lanShareOnly) {
+  Step 'leave AirDrop stopped for LAN sharing' {
+    $old = Get-Service -Name $Service -ErrorAction SilentlyContinue
+    if ($old -and $old.StartType -eq 'Automatic') {
+      New-Item -ItemType File -Path $restoreAuto -Force | Out-Null
+      Set-Service -Name $Service -StartupType Manual -ErrorAction Stop
+    }
+  }
+} else {
 'Service'
 Step 'install NekoDropService (LocalSystem) and start it if enabled' {
   $unified = Join-Path $Target 'nekodrop-engine.exe'
@@ -1275,6 +1346,12 @@ Step 'install NekoDropService (LocalSystem) and start it if enabled' {
     $config = Start-Process -FilePath "$env:SystemRoot\System32\sc.exe" -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     if ($config.ExitCode -ne 0) { throw "sc.exe config $Service binPath exited $($config.ExitCode)" }
   }
+  if (Test-Path -LiteralPath $restoreAuto) {
+    if ((Get-Service -Name $Service).StartType -eq 'Manual') {
+      Set-Service -Name $Service -StartupType Automatic -ErrorAction Stop
+    }
+    Remove-Item -LiteralPath $restoreAuto -Force
+  }
   # The Wi-Fi recovery script disables this service to keep Windows in control.
   $serviceDisabled = (Get-Service -Name $Service -ErrorAction Stop).StartType -eq 'Disabled'
   if (-not $serviceDisabled) {
@@ -1292,6 +1369,7 @@ Step 'install NekoDropService (LocalSystem) and start it if enabled' {
   if ($serviceDisabled) {
     Write-Warning 'NekoDropService is disabled. To use AirDrop again, set nekodrop AirDrop to Automatic and start it in Windows Services.'
   }
+}
 }
 if ($DryRun) { 'Dry run: nothing was changed.' } else { 'nekodrop is installed.'; Stop-Transcript | Out-Null }
 exit 0

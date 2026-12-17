@@ -423,6 +423,7 @@ fn install(win: &Window, kind: usize) {
     let hwnd = handle(win);
     if hwnd != 0 {
         unsafe {
+            touch::install(hwnd);
             SetWindowSubclass(hwnd, caption, 0x4e44, kind);
         }
     }

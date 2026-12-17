@@ -1,26 +1,23 @@
-# Theme packs on the Rust desktop (`.nekotheme` v3)
+# Theme packs on the Rust + GPUI desktop (`.nekotheme`)
 
-**3.3.0 GPUI preview:** local and store packs use the same validator. GPUI reads supported palette and layout tokens from v1/v2/v3 manifests. It does not execute XAML or CSS. Use manifest colors for portable themes. The CSS and WebView tools below apply only to the earlier experimental frontend.
+**v3.3.4+ (Rust + GPUI Stable):** local and store `.nekotheme` packs use the same validator. GPUI natively reads supported palette tokens (light/dark accents, surfaces, borders, text), window backdrop materials (`mica`, `tabbed` / Mica Alt, `acrylic`, `solid`), and geometry tokens (such as card corner radius, also adjustable live in **Settings → General**, along with the built-in **UI font selector**) from v1/v2/v3 manifests.
 
-Use a single JSON manifest, or a ZIP with `theme.json`, optional `styles.css` and local images in `assets/`. Set `schemaVersion` to 3 for CSS. The desktop reads v1/v2 manifests but does not execute WPF `styles.xaml` or install bundled fonts. Port those styles explicitly. The native tray and drop panels do not render HTML. They consume color and geometry tokens rather than arbitrary CSS.
+GPUI does **not** execute legacy WPF `styles.xaml` or experimental WebView2 `styles.css`. Keep colors, materials, and geometry in `theme.json` for portable themes that work cleanly across releases. The CSS and WPF notes below are kept for reference with legacy `v3.2.x` builds.
 
-For WebView text, set `metrics.uiFont` to a system family or to `font://Display.ttf#Display` with `fonts/Display.ttf` inside the pack. The latter is loaded with a document-local CSS font face, never installed into Windows. A missing or unsupported font falls back to the system UI face. Use `chrome.backdrop`, `chrome.corners` and `geometry` for window styling. The OS may disable transparency.
+> **中文提示（`v3.3.4+` GPUI 正式版）**：GPUI 客户端会直接复用现有 `.nekotheme`（v1/v2/v3）中的配色、窗口材质（Mica / Mica Alt / Acrylic / 纯色）与几何圆角设置，但**不再执行旧版 WPF 的 `styles.xaml` 或早期 WebView 试验版的 `styles.css`**。卡片圆角和界面字体也可以在 **设置 → 常规** 中实时调整。
 
 ```json
 {"schemaVersion":3,"id":"lagoon","name":{"en":"Lagoon","zh":"海湾"},"accent":{"light":"#10776D","dark":"#75D6C7"}}
 ```
 
-```css
-.nd-card { border-radius: 10px; }
-.nd-btn-primary:hover { background-color: #10776D; }
-```
-
-The validator in [packs.rs](../rust/crates/nekodrop-desktop/src/desktop/packs.rs) accepts selectors made of `.nd-` classes, descendants and listed interaction states. It allows a restricted set of visual declarations. Use `url(nd-theme://assets/example.png)` for local assets. Scripts, external links, imports, unlisted properties and selectors are rejected. Store submission rules are separate from local preview support.
-
 ```powershell
 nekodrop.exe --validate-theme lagoon.nekotheme
 nekodrop.exe --snapshot preview --theme lagoon.nekotheme --lang zh --light
 ```
+
+## Experimental WebView CSS reference (retired pre-GPUI branch)
+
+Earlier pre-GPUI experimental builds accepted an optional `styles.css` (`schemaVersion: 3`) with `.nd-` selectors, `url(nd-theme://assets/example.png)`, and document-local `metrics.uiFont` (`font://Display.ttf#Display`) validated by [packs.rs](../rust/crates/nekodrop-desktop/src/desktop/packs.rs). These CSS rules are ignored on GPUI.
 
 ## Legacy pack reference (WPF only)
 

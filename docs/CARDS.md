@@ -10,11 +10,14 @@ nekodrop talks to the Wi-Fi chip directly through modular backends (`CardCatalog
 - **Realtek RTL8852CE** (`nekodrop-radio-rtl.exe`, built from [winawdl](https://github.com/raph559/winawdl)/[devourer](https://github.com/raph559/devourer)): on demand.
 - **Realtek RTL8922AE** ([`nekodrop-radio-rtw89.exe`](RTL8922AE.md)): experimental, on demand only.
 - **Realtek RTL8832CU** (USB, `nekodrop-radio-rtl.exe --usb 2357:0150`, WinUSB binding): experimental, on demand only.
+- **Realtek RTL8821CU** (USB, `0BDA:C820`, WLAN function `MI_02`, `nekodrop-radio-rtl.exe --usb 0bda:c820`, WinUSB binding, 40 MHz HT MCS7/40 on 5 GHz / 20 MHz on 2.4 GHz, one spatial stream): experimental, on demand only. **Requires disabling the built-in `MI_00` Bluetooth and an external BLE adapter with the LE peripheral role.**
 - **MediaTek MT7902 / MT7925 / MT7927** (`nekodrop-radio-mt.exe`) and **MT7921 / MT7922** (`nekodrop-radio-mtk.exe`), user-mode ports of Linux mt76: Concurrent (5 GHz) or on demand (MT7921 and MT7927: on demand only).
 
 The table says which have been tested on real hardware. Cards outside it: see [Supporting a new card](#supporting-a-new-card).
 
 **Full multi-vendor compatibility matrix (Intel / Realtek / MediaTek / Qualcomm): [docs/COMPATIBILITY.md](COMPATIBILITY.md)** · **Release history: [CHANGELOG.md](../CHANGELOG.md)** · **Driver architecture: [docs/HARDWARE.md](HARDWARE.md)**
+
+**LAN-share-only exception:** Intel Dual Band Wireless-AC 3165 (`8086:3165`) can use Xiaomi HyperOS Share over Windows' native Wi-Fi driver without AirDrop/AWDL radio takeover. See [Xiaomi Share on AC 3165](XIAOMI-SHARE-3165.md).
 
 Quick summary of currently active cards:
 

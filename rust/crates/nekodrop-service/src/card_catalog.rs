@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Complete 37-profile PCIe/USB Wi-Fi hardware catalog matching `app/service/CardCatalog.cs`
+//! Complete 40-profile PCIe/USB Wi-Fi hardware catalog matching `app/service/CardCatalog.cs`
 //! (v2.9.8), plus strict PnP hardware/instance ID parsing, subsystem classification,
 //! manual model overrides, vendor driver matching, and dynamic NPP-Radio v1 plugin profiles.
 
@@ -50,6 +50,7 @@ pub enum ChipKind {
     Rtl8852,
     Rtl8852Usb,
     Mt7612Usb,
+    Rtl8821Usb,
     Rtw89,
     Mt7902,
     Mt7925,
@@ -59,11 +60,12 @@ pub enum ChipKind {
 }
 
 impl ChipKind {
-    /// All 8 built-in chip kinds (excluding external `Plugin`).
+    /// All 9 built-in chip kinds (excluding external `Plugin`).
     pub const BUILTINS: &'static [ChipKind] = &[
         ChipKind::Iwx,
         ChipKind::Rtl8852,
         ChipKind::Rtl8852Usb,
+        ChipKind::Rtl8821Usb,
         ChipKind::Rtw89,
         ChipKind::Mt7902,
         ChipKind::Mt7925,
@@ -130,6 +132,15 @@ impl AdapterCapabilities {
     };
     /// RTL8832CU (USB): monitor and inject only, and WinUSB maps no register BAR.
     pub const RTL8852_USB: Self = Self {
+        supports_concurrent_wifi: false,
+        supports_fast_send: false,
+        supports_aggregate: false,
+        min_bar_bytes: 0,
+        station_on_24ghz: true,
+    };
+    /// RTL8821CU (USB, Jaguar2 C8821C): the same devourer radio over WinUSB, monitor/inject only,
+    /// 1T1R, no HE80, and WinUSB maps no register BAR.
+    pub const RTL8821_USB: Self = Self {
         supports_concurrent_wifi: false,
         supports_fast_send: false,
         supports_aggregate: false,
@@ -309,6 +320,18 @@ pub fn parse_pnp_id(instance_id: &str) -> Option<(RadioBus, String, String)> {
     None
 }
 
+/// 0BDA:C820 is composite: &MI_02 is its WLAN function; MI_00 is Bluetooth
+/// and any other interface must not be classified as the Wi-Fi card.
+fn is_rtl8821_non_wlan_function(instance_id: &str) -> bool {
+    const PREFIX: &str = "USB\\VID_0BDA&PID_C820&MI_";
+    let upper = instance_id.to_ascii_uppercase();
+    let Some(rest) = upper.strip_prefix(PREFIX) else {
+        return false;
+    };
+    let function_id = rest.split(|c| c == '&' || c == '\\').next().unwrap_or("");
+    function_id.len() == 2 && function_id != "02"
+}
+
 fn matches_prefix_id(instance_id: &str, prefix: &str) -> bool {
     let bytes = instance_id.as_bytes();
     let pbytes = prefix.as_bytes();
@@ -433,7 +456,7 @@ pub fn is_ax201_sof_hr_7a70(profile: &AdapterProfile) -> bool {
     *profile == ax201_sof_hr_7a70_profile()
 }
 
-/// All 37 built-in active hardware profiles matching `CardCatalog.AllProfiles` in C# (v2.9.8).
+/// All 40 built-in active hardware profiles matching `CardCatalog.AllProfiles` in C# (v2.9.8).
 pub fn builtin_profiles() -> Vec<AdapterProfile> {
     vec![
         // Intel Qu/QuZ CNVi: AX201, 9560 class (7)
@@ -530,12 +553,22 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             REALTEK_PROVIDERS,
             None,
         ),
-        // Realtek RTL8922AE (1)
+        // Realtek RTL8922AE / RTL8922AE-VS (2)
         pcie(
             "10EC",
             "8922",
             "Realtek",
             "RTL8922AE",
+            ChipKind::Rtw89,
+            AdapterCapabilities::RTW89,
+            REALTEK_PROVIDERS,
+            None,
+        ),
+        pcie(
+            "10EC",
+            "892B",
+            "Realtek",
+            "RTL8922AE-VS",
             ChipKind::Rtw89,
             AdapterCapabilities::RTW89,
             REALTEK_PROVIDERS,
@@ -681,6 +714,25 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             plugin_id: None,
             plugin_launch: None,
         },
+        // Realtek RTL8821CU (USB 0BDA:C820, MI_02 WLAN function): Jaguar2 C8821C, 1T1R 11ac,
+        // WinUSB, on-demand only, 40 MHz on 5 GHz (HT MCS7/40) / 20 MHz on 2.4 GHz, no register BAR (1)
+        AdapterProfile {
+            vendor_id: "0BDA".to_string(),
+            device_id: "C820".to_string(),
+            vendor_name: "Realtek".to_string(),
+            family_name: "RTL8821CU (USB, experimental)".to_string(),
+            chip: ChipKind::Rtl8821Usb,
+            capabilities: AdapterCapabilities::RTL8821_USB,
+            bus: RadioBus::Usb,
+            active: true,
+            radio_family: None,
+            proxy_inf_name: USB_PROXY_INF.to_string(),
+            proxy_service: USB_PROXY_SERVICE.to_string(),
+            proxy_provider: PROXY_PROVIDER.to_string(),
+            vendor_provider_patterns: to_string_vec(REALTEK_PROVIDERS),
+            plugin_id: None,
+            plugin_launch: None,
+        },
     ]
 }
 
@@ -777,6 +829,9 @@ pub fn classify_instance_id_with_plugins(
     plugin_profiles: &[AdapterProfile],
 ) -> Option<AdapterProfile> {
     if let Some((bus, vendor, device)) = parse_pnp_id(instance_id) {
+        if is_rtl8821_non_wlan_function(instance_id) {
+            return None;
+        }
         if matches_prefix_id(instance_id, AX201_SOF_HR_ID) {
             return Some(ax201_sof_hr_profile());
         }
@@ -987,6 +1042,16 @@ pub fn manual_models() -> Vec<ManualModel> {
             bus: RadioBus::Usb,
             vendor_name: "TP-Link",
         },
+        ManualModel {
+            key: "rtl8821cu",
+            name: "Realtek RTL8821CU (USB, experimental)",
+            vendor_id: "0BDA",
+            chip: ChipKind::Rtl8821Usb,
+            capabilities: AdapterCapabilities::RTL8821_USB,
+            vendor_provider_patterns: REALTEK_PROVIDERS,
+            bus: RadioBus::Usb,
+            vendor_name: "Realtek",
+        },
     ]
 }
 
@@ -1004,7 +1069,7 @@ pub fn manual_profile(instance_or_hw_id: &str, model_key: &str) -> Option<Adapte
     if m.key == "mt7927" && !matches!(d.as_str(), "7927" | "6639" | "0738") {
         return None;
     }
-    if m.chip == ChipKind::Rtw89 && d != "8922" {
+    if m.chip == ChipKind::Rtw89 && !matches!(d.as_str(), "8922" | "892B") {
         return None;
     }
     // An MT7925 or MT7927 picked as its MT7902 sibling still runs its own path (--mt7925 / --mt7927).
@@ -1078,9 +1143,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_37_active_unique_valid_profiles() {
+    fn catalog_has_40_active_unique_valid_profiles() {
         let profiles = builtin_profiles();
-        assert_eq!(profiles.len(), 38);
+        assert_eq!(profiles.len(), 40);
         assert!(profiles.iter().all(|p| p.active));
 
         let mut seen = HashSet::new();
@@ -1325,9 +1390,34 @@ mod tests {
     }
 
     #[test]
+    fn rtl8821cu_usb_profile_and_bus_boundary() {
+        let id = r"USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002";
+        let usb = match_active(id).unwrap();
+        // The composite device ID (no MI_##) matches the same profile.
+        assert!(match_active(r"USB\VID_0BDA&PID_C820\123456").as_ref().map(|p| p.device_id.as_str()) == Some("C820"));
+        assert!(match_active(r"USB\VID_0BDA&PID_C820&MI_00\7&1D92DF5B&0&0001").is_none());
+        assert!(classify_instance_id(r"USB\VID_0BDA&PID_C820&MI_00").is_none());
+        assert_eq!(usb.bus, RadioBus::Usb);
+        assert_eq!(usb.hardware_id(), r"USB\VID_0BDA&PID_C820");
+        assert_eq!(usb.vendor_name, "Realtek");
+        assert_eq!(usb.family_name, "RTL8821CU (USB, experimental)");
+        assert_eq!(usb.chip, ChipKind::Rtl8821Usb);
+        assert_eq!(usb.capabilities, AdapterCapabilities::RTL8821_USB);
+        assert_eq!(usb.capabilities.min_bar_bytes, 0);
+        assert_eq!(usb.proxy_inf_name, "nekodrop_winusb.inf");
+        assert_eq!(usb.proxy_service, "WinUSB");
+        assert_eq!(usb.proxy_provider, "winairdrop project");
+        assert_eq!(effective_mode(NetMode::Concurrent, &usb.capabilities), NetMode::OnDemand);
+        assert!(is_vendor_provider_match(&usb, "Realtek Semiconductor Corp."));
+        assert!(!is_vendor_provider_match(&usb, "winairdrop project"));
+        assert!(match_active(r"PCI\VEN_0BDA&DEV_C820").is_none());
+        assert!(match_active(r"USB\VID_0BDA&PID_C821").is_none());
+    }
+
+    #[test]
     fn manual_models_and_rules_match_csharp() {
         let models = manual_models();
-        assert_eq!(models.len(), 13);
+        assert_eq!(models.len(), 14);
         let keys: HashSet<_> = models.iter().map(|m| m.key).collect();
         assert_eq!(keys.len(), models.len(), "duplicate manual model keys");
 
@@ -1382,6 +1472,17 @@ mod tests {
         assert_eq!(musb.radio_family, None);
         assert!(manual_profile(r"USB\VID_2357&PID_9999", "rtl8832cu").is_some());
         assert!(manual_profile(r"USB\VID_0BDA&PID_8812", "rtl8832cu").is_none());
+        // RTL8821CU USB manual model
+        let m8821 = manual_profile(r"USB\VID_0BDA&PID_C820&MI_02", "rtl8821cu").unwrap();
+        assert_eq!(m8821.bus, RadioBus::Usb);
+        assert_eq!(m8821.chip, ChipKind::Rtl8821Usb);
+        assert_eq!(m8821.vendor_name, "Realtek");
+        assert_eq!(m8821.proxy_inf_name, "nekodrop_winusb.inf");
+        assert_eq!(m8821.proxy_service, "WinUSB");
+        assert_eq!(m8821.capabilities, AdapterCapabilities::RTL8821_USB);
+        assert_eq!(m8821.radio_family, None);
+        assert!(manual_profile(r"USB\VID_2357&PID_0150", "rtl8821cu").is_none());
+        assert!(manual_profile(r"PCI\VEN_0BDA&DEV_C820", "rtl8821cu").is_none());
         assert!(manual_profile(r"PCI\VEN_2357&DEV_0150", "rtl8832cu").is_none());
         assert!(manual_profile(r"USB\VID_2357&PID_0150", "rtl8852ce").is_none());
         assert!(manual_profile(r"PCI\VEN_10EC&DEV_C852", "qu").is_none());

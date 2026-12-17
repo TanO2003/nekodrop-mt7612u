@@ -817,6 +817,54 @@ mod platform {
         (inf, provider, iface)
     }
 
+    /// The hardware ID a driver binds to: a USB interface function's own ID
+    /// (USB\\VID_0BDA&PID_C820&MI_02), otherwise the profile's ID.
+    fn binding_hardware_id(instance_id: &str, profile: &AdapterProfile) -> String {
+        if instance_id.len() > 4 && instance_id[..4].eq_ignore_ascii_case("USB\\") {
+            if let Some(pos) = instance_id[4..].find('\\') {
+                return instance_id[..4 + pos].to_ascii_uppercase();
+            }
+        }
+        profile.hardware_id()
+    }
+
+    /// For the composite Realtek RTL8821CU (0BDA:C820) the Wi-Fi function is the
+    /// USB interface MI_02; returns its instance and devnode when present.
+    fn rtl8821cu_function(
+        set: HDEVINFO,
+        profile: &AdapterProfile,
+    ) -> Option<(String, SP_DEVINFO_DATA)> {
+        if profile.bus != RadioBusKind::Usb
+            || !profile.vendor_id.eq_ignore_ascii_case("0BDA")
+            || !profile.device_id.eq_ignore_ascii_case("C820")
+        {
+            return None;
+        }
+        const PREFIX: &str = "USB\\VID_0BDA&PID_C820&MI_02";
+        let mut idx = 0u32;
+        loop {
+            let mut data = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ClassGuid: ZERO_GUID,
+                DevInst: 0,
+                Reserved: 0,
+            };
+            if unsafe { SetupDiEnumDeviceInfo(set, idx, &mut data) } == 0 {
+                return None;
+            }
+            idx += 1;
+            let id = dev_instance_id(set, &mut data);
+            let upper = id.to_ascii_uppercase();
+            if upper == PREFIX
+                || (upper.len() > PREFIX.len()
+                    && upper.starts_with(PREFIX)
+                    && upper.as_bytes()[PREFIX.len()] == b'\\')
+            {
+                return Some((id, data));
+            }
+        }
+    }
+
     fn describe(
         set: HDEVINFO,
         data: &mut SP_DEVINFO_DATA,
@@ -829,7 +877,7 @@ mod platform {
         let mut problem = 0u32;
         let has_status =
             unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, data.DevInst, 0) } == 0;
-        let hardware_id = profile.hardware_id();
+        let hardware_id = binding_hardware_id(&id, &profile);
         CardInfo {
             instance_id: id,
             hardware_id,
@@ -885,7 +933,13 @@ mod platform {
                         continue;
                     }
                 }
-                if is_usb_interface_child(&id) {
+                // A composite USB adapter's interface child is skipped while
+                // enumerating, so the parent is matched and redirected to the
+                // Wi-Fi function (RTL8821CU MI_02). With an explicit instance
+                // filter, the requested node itself must be considered: the
+                // WinUSB package binds the MI_02 function, and Find(Some(MI_02))
+                // is how the service waits for that bind to start.
+                if instance_id.is_none() && is_usb_interface_child(&id) {
                     continue;
                 }
                 if card_catalog::match_profile(std::slice::from_ref(&profile), &id).is_some() {

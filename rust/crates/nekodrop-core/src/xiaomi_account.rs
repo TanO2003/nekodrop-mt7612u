@@ -405,10 +405,13 @@ impl XiaomiLyraAccountManager {
     }
 
     pub fn try_load_receive() -> Option<XiaomiLyraAccount> {
+        let sender = Self::try_load()?;
         if let Some(acc) = Self::try_load_directory(&Self::receive_account_directory()) {
-            return Some(acc);
+            if acc.device_type() == OTHER_PC_DEVICE_TYPE && acc.uid() == sender.uid() {
+                return Some(acc);
+            }
         }
-        Self::try_load().filter(|acc| acc.device_type() == OTHER_PC_DEVICE_TYPE)
+        (sender.device_type() == OTHER_PC_DEVICE_TYPE).then_some(sender)
     }
 
     pub fn try_load_directory(dir: &Path) -> Option<XiaomiLyraAccount> {

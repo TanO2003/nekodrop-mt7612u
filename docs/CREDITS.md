@@ -64,16 +64,18 @@ nekodrop is built on other open-source projects. This section says exactly what 
 | Project | License | What nekodrop takes from it | Where it ends up |
 |---|---|---|---|
 | [retropineaple/ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm) 0.6.0 (itlwm fork, macOS) | GPL-2.0 | The Intel 22000-series driver `hal_iwx`: firmware loading, TLV parsing, context info, TX/RX rings, firmware commands, the register header `if_iwxreg.h`. Its AWDL strategies too: channel following (the 44/149 min rule, country-code learning), receive Block Ack, promiscuous off during BA, rate stepping, host-side unicast resend, beacon hints | `iwxradio/`, ported from kernel C to a user-mode C++ driver |
-| ForbiddenItlwm's firmware folder | Intel redistribution license | iwlwifi firmware `iwlwifi-Qu*-hr-b0-68.ucode` | shipped in `radio\firmware\` |
+| ForbiddenItlwm / linux-firmware | Intel / MediaTek redistribution licenses | iwlwifi / mt76 Wi-Fi firmware | Downloaded on demand per detected card at setup (`v3.3+`), SHA-256 verified, cached in `radio\firmware\` |
 | [raph559/winawdl](https://github.com/raph559/winawdl) | MIT / GPL-2.0 (`radio/`) | The way to take over a PCIe Wi-Fi card from user mode on Windows: the UMDF register-proxy driver, user-mode DMA, the radio pipe protocol, and the RTL8852CE radio daemon (`radio/`) | `driver/regproxy/` (Intel + RTL8852CE PCI IDs), `iwxradio/` (pipe and DMA), `radio\nekodrop-radio-rtl.exe` |
 | [raph559/devourer](https://github.com/raph559/devourer) (`winawdl/pcie-windows`) | GPL-2.0 | Realtek RTL8852CE user-mode PCIe driver (`KESTREL_8852C`, embedded firmware and A-MPDU stack) | built into `radio\nekodrop-radio-rtl.exe` (`licenses\devourer-GPL-2.0.txt`) |
+| [ndpyzwy-0w0/DropBridge](https://github.com/ndpyzwy-0w0/DropBridge) | GPL-2.0 (its devourer patch; original code MIT) | RTL8821CU bring-up fixes for devourer: DLFW firmware-boot poll budget, power-tracking retune, FastRetune completion | carried into `radio\nekodrop-radio-rtl.exe` via `scripts/patches/devourer-8821cu.patch` and `scripts/patch-radio-8821cu.py` |
 | winawdl `awdl/` (`awdld`) | GPL-3.0-or-later (builds on OWL) | The AWDL daemon: OWL's protocol core with a Windows I/O layer and Wintun | built from source, shipped as `awdl\awdld.exe` |
-| winawdl `airdrop/` | MIT | The AirDrop engine in Python: mDNS, the HTTPS receiver, the sender, the BLE beacon | shipped as `airdrop\` with two small patches (`scripts/patch-engine.py`: stable instance name, spare ports) |
+| [zed-industries/gpui](https://github.com/zed-industries/zed) (`gpui` crate) | Apache-2.0 | GPU-accelerated native Rust desktop UI framework | `rust/crates/nekodrop-gpui/` (Stable desktop client since `v3.3.4`) |
+| winawdl `airdrop/` | MIT | Earlier (`v3.2.x` and prior) Python AirDrop engine and protocol reference | Rewritten natively in Rust (`rust/crates/nekodrop-airdrop/`) inside `nekodrop-engine.exe` since `v3.3+` |
 | [JungyoKim/WirDrop](https://github.com/JungyoKim/WirDrop) | MIT | Its Apple ID sign-in, `appleid` and `appleid-anisette`: Apple's sign-in, the AirDrop certificate from aidc.apple.com, the iCloud contacts. Its identity layout and the record / hash handling of owly-airdrop (MIT) guided `installer/nekodrop_identity.py` | `appleid\appleid.exe`, `appleid\appleid-anisette.exe`, built from source with one patch (`scripts/patch-appleid.py`: phone numbers default to +86) |
 | [seemoo-lab/owl](https://github.com/seemoo-lab/owl) | GPL-3.0 | The AWDL implementation inside `awdld` | through winawdl |
-| [TakeruF/androp](https://github.com/TakeruF/androp) (`e16323d`) | GPL-3.0-only | Huawei Share on the LAN: CoAP discovery, RSA identity, AES-GCM, DFile transfers (`Sources/huawei_runtime.py`, `huawei_tcp.py`, `scripts/huawei-*.py`) | shipped unchanged in `huaweishare\androp\`, run in its own process by nekodrop's Windows adaptation (`installer/huaweishare/`, GPL-3.0); licence and notice in `huaweishare\LICENSE.androp.txt`, `NOTICE.androp.md` |
-| [adityatelange/quickshare-cli-py](https://github.com/adityatelange/quickshare-cli-py) (`891c73b`) | MIT | Google Quick Share on the LAN: mDNS discovery, the encrypted handshake, sending and receiving (`src/quickshare/`) | shipped in `quickshare\quickshare\` with one small patch to the sender (`scripts/patch-quickshare.py`: socket lifecycle and local address), run in its own process by `quickshare-bridge.py`; licence in `quickshare\LICENSE.quickshare-cli.txt` |
-| [HyperClix](https://github.com/ZeroFormStudio/HyperClix) | MIT | Xiaomi Lyra / MiShare protocol definitions and wire behaviour, including mDNS AppData, KCP, same-account authentication, Networking services, bidirectional `FileSendProtocol`, SDK `server_info`, and receive-side readiness | independently reimplemented in C#; adapted protocol schemas are in `app\client\Protocols\xiaomi\` with the upstream licence in `LICENSE.hyperclix.txt` |
+| [TakeruF/androp](https://github.com/TakeruF/androp) (`e16323d`) | GPL-3.0-only | Huawei Share LAN protocol implementation reference: CoAP discovery, RSA identity, AES-GCM, DFile transfers | Built separately as `nekodrop-huaweishare.exe` (`rust/crates/nekodrop-huaweishare/`, GPL-3.0); licence and notice in `licenses\` |
+| [adityatelange/quickshare-cli-py](https://github.com/adityatelange/quickshare-cli-py) (`891c73b`) | MIT | Google Quick Share LAN protocol reference (mDNS, UKEY2 encrypted handshake, transfers) | Rewritten natively in Rust (`rust/crates/nekodrop-quickshare/`) inside `nekodrop-engine.exe` since `v3.3+`; upstream license retained |
+| [HyperClix](https://github.com/ZeroFormStudio/HyperClix) | MIT | Xiaomi Lyra / MiShare protocol definitions and wire behaviour, including mDNS AppData, KCP, same-account authentication, Networking services, bidirectional `FileSendProtocol`, SDK `server_info`, and receive-side readiness | Independently reimplemented (originally C#, migrated to `rust/crates/nekodrop-xiaomi/` in `v3.3+`); upstream licence in `LICENSE.hyperclix.txt` |
 | [QRCoder](https://github.com/codebude/QRCoder) 1.9.0 | MIT | Xiaomi Share pairing QR raster generation | NuGet dependency `QRCoder.dll` |
 | [Wintun](https://www.wintun.net/) | Wintun license | The `awdl0` virtual interface | `awdl\wintun.dll` (prebuilt) |
 | [TAP-Windows6](https://github.com/OpenVPN/tap-windows6) | GPL-2.0 / OpenVPN | The "nekodrop" virtual Ethernet adapter for Windows' internet | installed by the setup (signed OpenVPN installer) |
@@ -89,14 +91,16 @@ nekodrop is built on other open-source projects. This section says exactly what 
 | [victorlpgazolli/open_share_me](https://github.com/victorlpgazolli/open_share_me) | Xiaomi MiDrop / ShareMe QR pairing, legacy DH/DES control messages, and HTTP/1.0 file-list format; reimplemented in C# rather than copied |
 | [est/mtapy](https://github.com/est/mtapy) | MTA v1 BLE service/characteristic identities and the remaining two-way discovery requirements |
 | [ndpyzwy-0w0/DropBridge](https://github.com/ndpyzwy-0w0/DropBridge) | UX design references: system toast hero preview + "Copy to clipboard" button (with Bitmap + FileDrop dual-format copy and received-folder boundary check) and automatic sibling JPG copy for HEIC / Live Photos |
+| [Ray-lea/Argus](https://github.com/Ray-lea/Argus) | GPUI frontend implementation patterns and layout inspiration, especially navigation switching, hover motion, and the grouping of version info, project links, and support tools on the About & Updates page |
 
 ### Written for nekodrop
 
-- `iwxradio/`: the user-mode port itself, plus everything Windows-specific: running two MACs at once (AWDL listener plus Wi-Fi station on its own PHY), lock-free 4+4 MiB SHM data plane, 8 KiB RX DMA, station mode with WPA2 (4-way handshake, keys in firmware, TLC rate control), bridging to TAP, firmware UMAC scan, beacon parsing and security detection.
-- `app/service/`: the Windows service: card ownership, radio and awdld supervision, the Wi-Fi manager (DPAPI-encrypted saved networks, auto-connect, hidden networks, captive-portal detection).
-- `app/client/`: the tray app (WPF), notifications, live transfer speed display, the send window, the Wi-Fi window, Apple ID log export, Chinese/English UI.
-- `app/shellext/`: the Windows 11 context-menu handler.
-- `installer/`: the Inno Setup installer, the on-PC driver signing, TAP setup, diagnostic report (`report.ps1`), BLE beacon (`airdrop-beacon.ps1`), and uninstall.
+- `rust/crates/nekodrop-gpui/`, `nekodrop-desktop/`, `nekodrop-win-shell/`, `nekodrop-win-platform/`: native Rust + GPUI desktop client (Stable since `v3.3.4`), unified sidebar window, Fluent materials, radar/list/Finder views, system tray, rich notifications, touch gestures, and 9-language UI.
+- `rust/crates/nekodrop-engine/`, `nekodrop-service/`, `nekodrop-core/`, `nekodrop-transfer/`, `nekodrop-plugin-host/`: unified single-binary Rust multi-protocol engine (AirDrop, OPPO Share, Xiaomi Share, Quick Share, LocalSend), `NekoDropService` (adapter custody, radio & `awdld` supervision, DPAPI-encrypted Wi-Fi profiles), AppContainer plugin host, and cross-ecosystem rule-based relay.
+- `iwxradio/`, `mtradio/`, `mtkradio/`, `rtw89radio/`, `radiocommon/`: Intel, MediaTek, and Realtek user-mode radio ports and Windows-specific work (dual-MAC Concurrent mode, lock-free 4+4 MiB SHM, WPA2 station, TAP bridge, UMAC scan).
+- `app/shellext/`: Windows 11 Explorer context-menu handler (MSIX sparse package).
+- `app/service/`, `app/client/`: legacy C# service and WPF client (retained for reference and `v3.2.0` fallback; translations and built-in themes are reused by the Rust client).
+- `installer/`: Inno Setup installer, on-demand per-card firmware download & SHA-256 verification, local driver signing, TAP setup, diagnostic report (`report.ps1`), and one-click restore / uninstall.
 
 ## License
 
@@ -107,7 +111,8 @@ nekodrop as a whole is **GPL-2.0** (see [LICENSE](../LICENSE)), because `iwxradi
 - `nekodrop-radio-rtl.exe` (`raph559/winawdl` `radio/` + `raph559/devourer`): GPL-2.0 (`licenses\devourer-GPL-2.0.txt`).
 - `awdld`: GPL-3.0-or-later, from winawdl/OWL. It is a separate program talking over a pipe.
 - The Quick Share worker (`quickshare\`): upstream quickshare-cli-py is MIT. It is a separate program talking over stdin/stdout, off by default.
-- The Huawei Share worker (`huaweishare\`): GPL-3.0-only, anDrop's Huawei Share code plus nekodrop's Windows adaptation. It is a separate program talking over stdin/stdout, off by default.
+- `nekodrop-huaweishare.exe`: GPL-3.0-only, Huawei Share worker based on anDrop, off by default.
+- `gpui` (Zed Industries): Apache-2.0, powering the `nekodrop.exe` desktop UI.
 - iwlwifi firmware: Intel's redistribution license (`licenses\iwlwifi-firmware.txt`).
 - Wintun and TAP-Windows: their own licenses.
 

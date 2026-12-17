@@ -2,11 +2,59 @@
 
 > Release channels / 发布通道：
 > - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.3.4`**（首个稳定基线为 `v0.1.22`）。
-> - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
+> - **Preview（预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
 
 ---
 
-## Unreleased
+## v3.3.7 (Preview / 预览版)
+
+- 首页：修复切换语言后仍显示中文的问题，九种语言下的设备视图、拖放区和历史记录按文字宽度排版。 / Localize the home screen and fit device, drop and history controls across all nine languages. (#553)
+- 触屏：拖动页面时随画面刷新滚动，松手后自然减速，再次按下即可停住。 / Touch scrolling follows the display refresh rate, coasts on release and stops on the next touch.
+- 小米互传：接收端可在数据连接未满 8 条时开始传输。已登录但缺少接收身份时自动重试注册。 / Xiaomi Lyra can receive over fewer than eight connections and retries missing receiver registration after sign-in. (#550)
+- 诊断报告：增加本次运行最近的收发阶段、传输字节数和小米接收身份状态。 / Diagnostics now include recent transfer stages, byte counts and Lyra receiver status. (#554)
+- 插件：启动和热重载时按安装清单启用协议。卸载后关闭对应的收发服务、配对入口、中继快捷开关或拖放浮窗。 / Respect installed modules on startup and reload. Remove stale protocol, pairing, relay and floating drop controls on uninstall.
+
+- 设置：优化中文标点换行。诊断报告和抓取日志统一放在「关于与更新」。 / Improve Chinese line breaks and group diagnostics and log capture under About & Updates.
+
+- 模仿 Finder：安装插件后才显示开关。卸载后恢复普通窗口和默认发送方式。 / Show the Finder switch only when installed. Removing the module restores the standard window and default send behavior.
+
+## v3.3.6 (Preview / 预览版)
+
+- 字体：修复部分自定义系统字体下，悬停接收路径和插件状态时可能出现的闪退。「常规」新增界面字体选择，默认跟随 Windows，无法识别时回退。 / Validate Windows UI fonts before rendering tooltips and add a font selector with automatic fallback in General.
+- 触控：支持单指轻点、滑动列表，以及拖动滚动条和圆角滑块。滑动时不触发沿途按钮。 / Tap controls, pan lists and drag the scrollbar or corner-radius slider with one finger.
+- 更新：下载时白猫图标的底色先淡出，再随下载进度从下往上填满。首页和「关于与更新」同步显示进度与速度。 / The cat tile fades to gray and refills from the bottom during downloads. Home and About show progress and speed.
+
+- 雷达：搜索、发现设备和传输时保持圆心与双环大小不变。设备中心落在外环上，增减设备时沿圆弧移位，四设备不再横向拉伸。 / Keep the radar center and guides fixed across discovery and transfers. Device centers follow the outer circle, including the four-device layout.
+- 动效：中心光晕改为逐帧绘制，切回窗口时延续呼吸节奏。收发进度弧在进度更新时平滑接续，不再单独对齐端点像素。 / Draw the halo in sync with frames, preserve its phase on focus changes and smooth progress updates and arc caps.
+- 诊断：识别统一引擎中的 AirDrop 进程，区分历史日志与本次启动记录（#545）。 / Recognize the unified AirDrop worker and flag stale diagnostics.
+
+---
+
+## v3.3.5 (Preview / 预览版)
+
+> 这是预览版，稳定版仍为 v3.3.4。/ This preview does not replace v3.3.4 Stable.
+
+### 账户 / Accounts
+
+- 新增可选的 Apple ID Plus（#541）。在「插件 → 账户」安装后，需在 Apple ID 设置中单独开启。安装本身不改变登录方式；关闭、卸载或模块清单不可用时使用普通登录。 / Apple ID Plus is optional. Install it under Plugins → Account, then enable it in Apple ID settings. Installing alone does not change sign-in. Disabling or removing it, or a missing or unreadable module list, selects standard sign-in.
+- 已离线核验模块切换，不代表所有安全密钥或账户均已实测。 / Module selection was tested offline, not with every security key or account.
+
+### AirDrop
+
+- **新增 Realtek RTL8821CU（USB，实验性）支持**（RTL8821CU 拉起修正来自 DropBridge）：`nekodrop-radio-rtl.exe --usb 0bda:c820`；服务、安装器与 WinUSB 驱动包识别 `0BDA:C820` 的 `MI_02` 无线功能，仅按需接管；5 GHz 40 MHz（HT MCS7/40）、2.4 GHz 20 MHz，单空间流。**当前局限**：实测约 1.5–2.9 MB/s，速率仍不高；使用前必须禁用内置 `MI_00` 蓝牙（启用后 radio 会停在 `polling FW boot`），PC→iPhone 的发现与按需唤醒需另配支持 BLE 外设角色的外部蓝牙适配器。 / **Experimental Realtek RTL8821CU (USB) support** (RTL8821CU bring-up fixes from DropBridge): `nekodrop-radio-rtl.exe --usb 0bda:c820`; the service, installer and WinUSB package recognize the `MI_02` WLAN function of `0BDA:C820`, on-demand only; 40 MHz HT MCS7/40 on 5 GHz, 20 MHz on 2.4 GHz, one spatial stream. **Current limitations**: about 1.5–2.9 MB/s measured, still modest; disable the built-in `MI_00` Bluetooth before use (enabling it stalls the radio at `polling FW boot`), and AirDrop discovery and on-demand wake for PC→iPhone require a separate external BLE adapter with the LE peripheral role.
+- MediaTek MT7921（RZ608）：AWDL 数据帧改用 QoS 格式发送（单播 TID 0、组播 TID 6），与苹果设备一致。iPadOS 26.4（Apple N1）会丢弃普通数据帧，此前 iPad 看不到电脑，电脑也连不上 iPad。MT7922 / MT7920 的组播同样改为 QoS。 / MediaTek MT7921 (RZ608) sends AWDL data as QoS Data (unicast TID 0, multicast TID 6), as Apple devices do. iPadOS 26.4 on Apple N1 drops plain Data, so iPads could not see the PC and the PC could not reach them. Multicast on MT7922 / MT7920 is QoS Data too.
+- 修复传到一半卡住、随后手机看不到电脑的问题：awdld 以前在 2 秒没收到某台设备的 Action 帧后就把它移出对端表，在它下一个 MIF 之前，双向的数据帧全被丢弃。iPhone、iPad 传输中常有 2–9 秒没有被我们收到的 Action 帧，但数据还在发，于是 TCP 卡住，黑洞看门狗接着换 AWDL 地址，电脑从分享列表里消失。现在对端在最后一个 Action 或 Data 帧之后保留 10 秒，选举仍只跟随 2 秒内听到的设备。只在 MT7921 上实测。 / Fix transfers that stall and the PC then dropping out of the share sheet: awdld removed a peer 2 s after its last Action frame and dropped every frame to and from it until its next MIF. iPhones and iPads often send no Action frame we hear for 2-9 s mid-transfer while still sending Data, so TCP stalled, the black-hole watchdog then rotated the AWDL address and the PC vanished from the sheet. A peer now stays 10 s after its last Action or Data frame; the election still follows only peers heard in the last 2 s. Tested on MT7921 only.
+- 传输时降低主动查询频率，仍持续监听新设备。发送合并分块写入，接收复用压缩块解码器。 / Reduce active queries during transfers without pausing discovery. Coalesce upload chunk writes and reuse the block decoder.
+- MT7920：仅对该型号调整发送队列深度及接收端 Block Ack 恢复逻辑（#536）。 / Scope transmit queue and stale RX Block Ack recovery changes to MT7920.
+- Intel AX211 Ma（8086:7E40）：调整接收端 Block Ack 和并发模式下的 Wi-Fi 让行（#549）。 / Adjust receive Block Ack and concurrent Wi-Fi scheduling on AX211 Ma.
+- 新增 Realtek RTL8922AE-VS（10EC:892B）实验性按需模式（#534）。 / Add experimental On-Demand support for RTL8922AE-VS.
+
+### 客户端与安装 / Client and setup
+
+- 根据可用空间调整雷达双环大小和间距，恢复 3.2.0 的呼吸节奏；侧栏提示改为在窗口内绘制，避免延迟创建悬浮提示（#542 相关）。 / Resize and space radar rings, restore the 3.2.0 breathing cycle and draw sidebar hints inline.
+- 仅有 Intel AC 3165 的电脑可以安装局域网共享功能，继续使用系统 Wi-Fi 驱动，不接管网卡、不启用 AirDrop（#494）。 / Allow LAN sharing on AC 3165 without taking over Wi-Fi or enabling AirDrop.
+
+---
 
 ## v3.3.4 (Stable / 稳定版)
 

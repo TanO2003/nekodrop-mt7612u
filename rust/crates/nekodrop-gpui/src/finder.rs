@@ -95,6 +95,8 @@ pub fn open(parent: &Ui, cx: &mut App) {
         },
         move |win, cx| {
             placement::place(win, target);
+            #[cfg(windows)]
+            touch::install(placement::handle(win));
             win.set_window_title(&title);
             let ui = cx.new(|cx| {
                 state.watch(cx);

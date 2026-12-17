@@ -4,7 +4,9 @@ use nekodrop_core::l10n::L;
 use nekodrop_core::relay::{Relay, RelayEnd, RelayRule};
 use nekodrop_core::settings::Settings;
 use serde_json::json;
-const KEYS: [&str; 14] = [
+pub(super) const FLOAT_OPTION: usize = 13;
+pub(super) const PLUS_OPTION: usize = 14;
+const KEYS: [&str; PLUS_OPTION + 1] = [
     "Discoverable",
     "LocalSendOn",
     "QuickShareOn",
@@ -19,6 +21,7 @@ const KEYS: [&str; 14] = [
     "PreserveTimestamps",
     "AutoCopyReceivedText",
     "DragFloatWindow",
+    "AppleIdPlusOn",
 ];
 /// Wrapped-text height estimate for the GPUI `Div` rows: CJK glyphs are about
 /// one em wide, Latin about 0.55 em. Used to grow fixed description boxes when
@@ -85,7 +88,7 @@ impl Ui {
         if self.sort != self.state.sort {
             patch["SortReceivedFiles"] = json!(self.sort)
         }
-        if self.finder_look != self.state.finder_look {
+        if self.state.finder_installed && self.finder_look != self.state.finder_look {
             patch["FinderLook"] = json!(self.finder_look);
         }
         if self.language != self.state.language {
@@ -104,7 +107,13 @@ impl Ui {
             }
         }
         for (i, (old, new)) in self.state.options.iter().zip(&self.options).enumerate() {
-            if old != new {
+            let required = match i {
+                1 => Some("localsend"), 2 => Some("quickshare"), 3 => Some("huaweishare"),
+                4 => Some("xiaomi"), 5 => Some("mta"), FLOAT_OPTION => Some("dragfloat"),
+                PLUS_OPTION => Some(nekodrop_core::modules::Modules::APPLE_ID_PLUS),
+                _ => None,
+            };
+            if old != new && required.is_none_or(|m| self.state.available.contains(&m)) {
                 patch[KEYS[i]] = json!(new)
             }
         }
@@ -142,7 +151,7 @@ impl Ui {
                 patch["MtaRelayKeepLocal"] = json!(relay.keep);
             }
             if let Some(on) = relay.on {
-                if on != self.state.relay_on {
+                if on != self.state.relay_on && self.state.available.contains(&"relay") {
                     patch["RelayOn"] = json!(on);
                 }
             }
@@ -197,13 +206,13 @@ impl Ui {
             },
         )
     }
-    pub fn section(&self, cx: &mut Context<Self>) -> Div {
+    pub fn section(&self, win: &Window, cx: &mut Context<Self>) -> Div {
         let mut list = div().relative().w_full().h(px(584.));
         match self.tab {
             1 => return self.network_page(cx),
             2 => return self.apple_section(cx),
             3 => {
-                let has=|id:&str|self.prefs.installed["modules"].as_array().map_or(self.demo,|v|v.iter().any(|m|m==id));
+                let has=|id:&str|self.demo || self.state.available.contains(&id);
                 let mut top=16.;
                 for (key,module,title_key,desc_key) in [
                     (5,"mta","mta.on","mta.onHint"),
@@ -265,7 +274,7 @@ impl Ui {
             6 => return self.hardware_page(cx),
             7 => {
                 let mut top = 16.;
-                list = self.about_header(list, &mut top, cx);
+                list = self.about_header(list, &mut top, win, cx);
                 let mut checks = self.update_heading(cx);
                 if !self.prefs.updates_expanded {
                     list = checks.place(list, &mut top);
@@ -393,7 +402,7 @@ impl Ui {
             rules_h = 26.;
         }
 
-        let hint=L::t("relay.hint");
+        let hint = forms::wrap_hint(cx, L::t("relay.hint"), 432.);
         let detail=forms::height(cx,&hint,432.);
         let fy = y + 52.+detail;
         let rules_y = fy + flow_h + 10.;

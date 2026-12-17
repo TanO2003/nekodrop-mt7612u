@@ -23,7 +23,7 @@ struct Login {
 #[derive(Default)]
 pub(super) struct Accounts {
     apple: AsyncMutex<Option<Login>>,
-    xiaomi: AsyncMutex<Option<tokio::task::JoinHandle<Result<String, String>>>>,
+    pub(super) xiaomi: AsyncMutex<Option<tokio::task::JoinHandle<Result<String, String>>>>,
 }
 fn country() -> &'static str {
     let mut locale = [0u16; 85];
@@ -307,6 +307,13 @@ impl Desktop {
                 }
                 self.account_patch(&json!({"AppleIdOn":true}))
             }
+            "xiaomi_lyra_start_qr_login" | "xiaomi_lyra_poll_login"
+                if !self.core.module_enabled(nekodrop_core::modules::Modules::XIAOMI) => {
+                if let Some(task) = self.accounts.xiaomi.lock().await.take() {
+                    task.abort();
+                }
+                Err("小米互传模块未安装".into())
+            }
             "xiaomi_lyra_start_qr_login" => {
                 let mut slot = self.accounts.xiaomi.lock().await;
                 if let Some(task) = slot.take() {
@@ -336,8 +343,10 @@ impl Desktop {
                 Ok(xiaomi())
             }
             "xiaomi_lyra_logout" => {
-                if let Some(task) = self.accounts.xiaomi.lock().await.take() {
+                let mut slot = self.accounts.xiaomi.lock().await;
+                if let Some(task) = slot.take() {
                     task.abort();
+                    let _ = task.await;
                 }
                 Lyra::sign_out();
                 Ok(Value::Null)

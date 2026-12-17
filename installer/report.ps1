@@ -1,4 +1,4 @@
-﻿# nekodrop diagnostic report: everything a bug report needs, in one file.
+# nekodrop diagnostic report: everything a bug report needs, in one file.
 # Start menu -> "nekodrop - diagnostic report", the tray menu, or run this.
 # Needs administrator rights (the service's logs and the driver state are
 # readable by administrators only); it asks for them itself.
@@ -37,6 +37,8 @@ $SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '
 # call a device wireless by its vendor alone: Intel and Realtek make Ethernet
 # chips too (10EC:8168, 8086:15xx), which must not show up here.
 $WifiChips = @{
+  # Intel AC 3165 cannot run AWDL; LAN protocols can use Windows' native Wi-Fi driver.
+  '8086:3165' = @('lan-share-only', 'Intel Dual Band Wireless-AC 3165')
   # Intel cards cards.h knows but cannot run: no firmware upstream.
   '8086:2720' = @('intel-fw', 'Intel QnJ')
   '8086:2726' = @('intel-fw', 'Intel SnJ')
@@ -49,7 +51,6 @@ $WifiChips = @{
   '8086:08B4' = @('intel-old', 'Intel Wireless-AC 3160')
   '8086:095A' = @('intel-old', 'Intel Wireless-AC 7265')
   '8086:095B' = @('intel-old', 'Intel Wireless-AC 7265')
-  '8086:3165' = @('intel-old', 'Intel Wireless-AC 3165')
   '8086:3166' = @('intel-old', 'Intel Wireless-AC 3165')
   '8086:24FB' = @('intel-old', 'Intel Wireless-AC 3168')
   '8086:24F3' = @('intel-old', 'Intel Wireless-AC 8260')
@@ -76,6 +77,7 @@ $WifiChips = @{
   '10EC:B85B' = @('supported-rtl', 'Realtek RTL8852BE')
   '10EC:B851' = @('rtl', 'Realtek RTL8851BE')
   '10EC:8922' = @('supported-rtw89', 'Realtek RTL8922AE')
+  '10EC:892B' = @('supported-rtw89', 'Realtek RTL8922AE-VS')
   '10EC:C822' = @('supported-rtl', 'Realtek RTL8822CE (experimental)')
   '10EC:B822' = @('rtl', 'Realtek RTL8822BE')
   '10EC:C821' = @('rtl', 'Realtek RTL8821CE')
@@ -116,10 +118,13 @@ $WifiChips = @{
   # TP-Link USB adapters (Realtek silicon under TP-Link's own USB VID), driven
   # over libusb/WinUSB. The RTL8832CU is the C8852C die the RTL backend runs.
   '2357:0150' = @('supported-rtl-usb', 'TP-Link RTL8832CU (USB)')
+  # Realtek RTL8821CU (USB 0BDA:C820, MI_02 WLAN function, Jaguar2 C8821C).
+  '0BDA:C820' = @('supported-rtl-usb', 'Realtek RTL8821CU (USB, experimental)')
 }
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
   'supported'     = @('supported by nekodrop', '')
+  'lan-share-only' = @('not supported for AirDrop; LAN-share-only mode is available', 'Keep the Windows Wi-Fi driver. Xiaomi HyperOS Share uses the normal LAN; nekodrop must not take over this card.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7925' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek MT7925 backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7927' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in MediaTek MT7927 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
@@ -160,7 +165,12 @@ function Classify-WifiCard([string]$InstanceId, [string]$FriendlyName = '') {
     # A USB adapter nekodrop drives (its ID is in the table with a supported
     # kind); every other USB adapter stays unsupported.
     $key = $vendor + ':' + $device
-    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*') {
+    # 0BDA:C820 is composite: MI_02 is the WLAN function; MI_00 is Bluetooth
+    # and any other interface must not be classified as the Wi-Fi card.
+    $usbFunction = ''
+    if ($id -match '&MI_([0-9A-F]{2})(?=&|\\|$)') { $usbFunction = $Matches[1] }
+    $wifiFunction = -not ($key -eq '0BDA:C820' -and $usbFunction -and $usbFunction -ne '02')
+    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*' -and $wifiFunction) {
       $kind = $WifiChips[$key][0]; $chip = $WifiChips[$key][1]
     } else { $kind = 'usb' }
   }
@@ -221,11 +231,17 @@ function Test-KnownWifiId([string]$InstanceId) {
 }
 
 function Select-SupportedWifiCard($Devices) {
+  $fallback = $null
   foreach ($dev in $Devices) {
     if ($dev.InstanceId -notlike 'PCI\*' -and $dev.InstanceId -notlike 'USB\*') { continue }
     $kind = (Classify-WifiCard $dev.InstanceId $dev.FriendlyName).Kind
-    if ($kind -like 'supported*' -or $kind -eq 'intel-be-exp') { return $dev }
+    if ($kind -like 'supported*' -or $kind -eq 'intel-be-exp') {
+      # RTL8821CU: prefer the WLAN function MI_02 over the composite parent.
+      if ("$($dev.InstanceId)" -match '^USB\\VID_0BDA&PID_C820&MI_02(?=&|\\|$)') { return $dev }
+      if (-not $fallback) { $fallback = $dev }
+    }
   }
+  return $fallback
 }
 
 # ------------------------------------------------------- discovery timing
@@ -242,7 +258,26 @@ function Get-LogTime([string]$line) {
   }
   return $null
 }
-function Get-DiscoverySummary($attemptLines, $engineLines) {
+# The unified binary also runs the service and unrelated transports. Check
+# only argv[1], never include the command line (device name, paths) in output.
+function Get-AirDropWorkerStatus($workers) {
+  $unknown = $false
+  foreach ($worker in $workers) {
+    if ($worker.Name -eq 'nekodrop-airdrop.exe') { return 'running (standalone)' }
+    if ($worker.Name -ne 'nekodrop-engine.exe') { continue }
+    $cmd = [string]$worker.CommandLine
+    if ($cmd -notmatch '^\s*(?:"[^"]+"|\S+)\s+("[^"]*"|\S+)(?:\s|$)') { $unknown = $true; continue }
+    if ($Matches[1].Trim('"') -eq 'airdrop') { return 'running (unified)' }
+  }
+  if ($unknown) { return 'unknown (command line unavailable)' }
+  return 'not running'
+}
+function Test-OldEngineLog($attemptLines, $lastWrite) {
+  if (-not $attemptLines -or -not $lastWrite) { return $false }
+  $started = Get-LogTime (@($attemptLines)[0])
+  return ($null -ne $started -and $lastWrite -lt $started)
+}
+function Get-DiscoverySummary($attemptLines, $engineLines, [bool]$noClientLog = $false) {
   $lines = @($attemptLines | Where-Object { $_ })
   if (-not $lines.Count) { return @() }
   $t0 = Get-LogTime $lines[0]
@@ -283,6 +318,10 @@ function Get-DiscoverySummary($attemptLines, $engineLines) {
   if (-not $toUs) { $toUs = $lines | Where-Object { $_ -match '[1-9]\d* addressed to us' } | Select-Object -First 1 }
   $rows += & $row 'First frame addressed to us' $toUs
   # The engine's own log: times of day only, the date from its logging lines.
+  if ($noClientLog) {
+    $rows += '| AirDrop engine: first device listed | - | no current client log; discovery unknown |'
+    return $rows
+  }
   $day = $t0.Date
   $noAnswer = 0
   $peerAt = $null
@@ -447,6 +486,20 @@ function Get-FirewallBlockWarning($rules, [string]$installDir) {
 
 if ($SelfTest) {
   $fail = @()
+  $unified = 'nekodrop-engine.exe'
+  $svcOnly = [pscustomobject]@{Name=$unified;CommandLine='"C:\Program Files\nekodrop\nekodrop-engine.exe" service --name airdrop'}
+  $air = [pscustomobject]@{Name=$unified;CommandLine='"C:\Program Files\nekodrop\nekodrop-engine.exe" "airdrop" --name private'}
+  $legacy = [pscustomobject]@{Name='nekodrop-airdrop.exe'}
+  $other = [pscustomobject]@{Name=$unified;CommandLine='nekodrop-engine.exe mta --name airdrop'}
+  $hidden = [pscustomobject]@{Name=$unified;CommandLine=$null}
+  if ((Get-AirDropWorkerStatus @($svcOnly,$other)) -ne 'not running') { $fail += 'service or mta counted as AirDrop' }
+  if ((Get-AirDropWorkerStatus @($svcOnly,$air)) -ne 'running (unified)') { $fail += 'unified AirDrop missing' }
+  if ((Get-AirDropWorkerStatus @($legacy)) -ne 'running (standalone)') { $fail += 'legacy AirDrop missing' }
+  if ((Get-AirDropWorkerStatus @($hidden)) -notlike 'unknown*') { $fail += 'inaccessible process reported stopped' }
+  $testStart = @('2026-12-17 12:44:30 radio: card 0x00008086')
+  if (-not (Test-OldEngineLog $testStart ([datetime]'2026-12-17T10:07:33')) -or
+      (Test-OldEngineLog $testStart ([datetime]'2026-12-17T12:44:31'))) { $fail += 'engine log freshness' }
+  if ((Get-DiscoverySummary $testStart @() $true) -join ' ' -notmatch 'discovery unknown') { $fail += 'stale timeline' }
   if (Get-AirDropPortWarning @('Start Port   End Port', '8770 8770')) { $fail += 'port 8770 is not a receiver port' }
   if ((Get-AirDropPortWarning @(' 18771   18771 *', '18771 18772')) -notlike '*2 of 27*18771*tries other ports*') {
     $fail += 'overlapping exclusions in a spare range should still leave fallback ports'
@@ -475,6 +528,7 @@ if ($SelfTest) {
     @('PCI\VEN_8086&DEV_43F0&SUBSYS_00748086&REV_00\3&11583659&0&A3', 'supported', 'Intel Wi-Fi 6/6E'),
     @('PCI\VEN_8086&DEV_2725&SUBSYS_00248086&REV_1A\4&2A1B3C4D&0&00E0', 'supported', 'Intel Wi-Fi 6/6E'),
     @('PCI\VEN_8086&DEV_7E40&SUBSYS_00908086&REV_20\3&11583659&0&A3', 'supported', 'Intel Wi-Fi 6/6E'),
+    @('PCI\VEN_8086&DEV_3165&SUBSYS_44108086&REV_79\4&1', 'lan-share-only', 'Intel Dual Band Wireless-AC 3165'),
     @('PCI\VEN_8086&DEV_2726&SUBSYS_00248086', 'intel-fw', 'Intel SnJ'),
     @('PCI\VEN_8086&DEV_272B&SUBSYS_00F48086&REV_1A\4&1', 'intel-be-exp', 'Intel BE200 (Wi-Fi 7)'),
     @('PCI\VEN_8086&DEV_A840&SUBSYS_00E48086&REV_10\3&1', 'intel-be-exp', 'Intel BE201 (Wi-Fi 7, CNVi)', 'Intel(R) Wi-Fi 7 BE201 320MHz'),
@@ -510,6 +564,8 @@ if ($SelfTest) {
     @('PCI\VEN_14E4&DEV_43A0&SUBSYS_0000106B\4&1', 'bcm', 'Broadcom BCM4360'),
     @('USB\VID_2357&PID_0150\00E04C000001', 'supported-rtl-usb', 'TP-Link RTL8832CU (USB)'),
     @('usb\vid_2357&pid_0150&rev_0100', 'supported-rtl-usb', 'TP-Link RTL8832CU (USB)'),
+    @('USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002', 'supported-rtl-usb', 'Realtek RTL8821CU (USB, experimental)'),
+    @('usb\vid_0bda&pid_c820&rev_0200', 'supported-rtl-usb', 'Realtek RTL8821CU (USB, experimental)'),
     @('USB\VID_0BDA&PID_8812\00E04C000001', 'usb', 'Realtek 8812 (not in nekodrop''s table)'),
     @('PCI\VEN_1AE0&DEV_1234&SUBSYS_00001AE0\4&1', 'other', 'vendor 1AE0 1234 (not in nekodrop''s table)')
   )
@@ -526,6 +582,15 @@ if ($SelfTest) {
   if (-not (Test-KnownWifiId 'USB\VID_2357&PID_0150')) { $fail += '2357:0150 not found as Wi-Fi by its ID' }
   $usbCard = Classify-WifiCard 'USB\VID_2357&PID_0150\00E04C000001'
   if ($usbCard.Status -notmatch 'on-demand' -or $usbCard.Status -notmatch 'WinUSB') { $fail += "2357:0150 status missing on-demand/WinUSB: $($usbCard.Status)" }
+  $usb8821Card = Classify-WifiCard 'USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002'
+  if ($usb8821Card.Status -notmatch 'on-demand' -or $usb8821Card.Status -notmatch 'WinUSB') { $fail += "0BDA:C820 status missing on-demand/WinUSB: $($usb8821Card.Status)" }
+  if (Test-KnownWifiId 'USB\VID_0BDA&PID_C8200\1') { $fail += '5-digit PID C8200 matched as a known Wi-Fi ID' }
+  $usb8821Ok = [pscustomobject]@{ InstanceId = 'USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002'; FriendlyName = 'Realtek RTL8821CU Wireless LAN 802.11ac USB NIC' }
+  if ((Select-SupportedWifiCard @($usbNo, $usbBad, $usb8821Ok)) -ne $usb8821Ok) { $fail += 'expected the RTL8821CU as a supported USB adapter' }
+  $usb8821Bt = [pscustomobject]@{ InstanceId = 'USB\VID_0BDA&PID_C820&MI_00\7&1D92DF5B&0&0000'; FriendlyName = 'Realtek Bluetooth Adapter' }
+  if ((Classify-WifiCard $usb8821Bt.InstanceId $usb8821Bt.FriendlyName).Kind -like 'supported*') { $fail += '0BDA:C820 Bluetooth MI_00 classified as Wi-Fi' }
+  $usb8821Parent = [pscustomobject]@{ InstanceId = 'USB\VID_0BDA&PID_C820\7&1D92DF5B&0&0000'; FriendlyName = 'USB Composite Device' }
+  if ((Select-SupportedWifiCard @($usb8821Bt, $usb8821Parent, $usb8821Ok)) -ne $usb8821Ok) { $fail += 'expected RTL8821CU WLAN MI_02 to win over MI_00/composite parent' }
   $a840Id = 'PCI\VEN_8086&DEV_A840&SUBSYS_00E48086&REV_10\3&1'
   $be201 = [pscustomobject]@{ InstanceId = $a840Id; FriendlyName = 'Intel(R) Wi-Fi 7 BE201 320MHz' }
   $be211 = [pscustomobject]@{ InstanceId = $a840Id; FriendlyName = 'Intel(R) Wi-Fi 7 BE211 320MHz' }
@@ -887,7 +952,10 @@ $procs = @('nekodrop-radio', 'nekodrop-radio-rtl', 'nekodrop-radio-rtw89', 'neko
   $p = Get-Process $_ -ErrorAction SilentlyContinue
   if ($p) { "$_ (running)" } else { "$_ (not running)" }
 }
-$engineRunning = @(Get-Process nekodrop-airdrop -ErrorAction SilentlyContinue).Count
+$engineStatus = try {
+  $workers = @(Get-CimInstance Win32_Process -Filter "Name='nekodrop-airdrop.exe' OR Name='nekodrop-engine.exe'" -Property Name,CommandLine -ErrorAction Stop)
+  Get-AirDropWorkerStatus $workers
+} catch { 'unknown (process query failed)' }
 
 # Bring-up of the last radio start, from the service log.
 # It begins at the last "radio: card" line, or at the "taking the card" line
@@ -933,10 +1001,12 @@ $cardSummary = if ($card) { "$($card.FriendlyName) ($($card.InstanceId -replace 
   else { 'no supported Wi-Fi card found' }
 W "- Card: $cardSummary"
 $lastErr = $serviceLog | Where-Object { $_ -match 'start failed|bring-up failed|keeps failing|taking the card failed|LMAC error|UMAC error|firmware error|refusing|cannot give' } | Select-Object -Last 1
+$lastWrite = (Get-Item -LiteralPath (Join-Path $engineDir 'engine.log') -ErrorAction SilentlyContinue).LastWriteTime
+$noClientLog = (-not $lastWrite -or -not $engineLog.Count -or (Test-OldEngineLog $attempt $lastWrite))
 # The AirDrop engine's failures too (#4: "none in the log" beside send failures).
 $lastEngineErr = $engineLog | Where-Object { $_ -match '"state":"failed"|Traceback|\bERROR\b|send failed|WinError' -and $_ -notmatch 'mdns: (send|query) failed' } | Select-Object -Last 1
 W "- Last error: $(if ($lastErr) { '`' + (Redact $lastErr) + '`' } else { 'none in the service log' })"
-W "- Last sharing engine error: $(if ($lastEngineErr) { '`' + (Redact ($lastEngineErr -replace '`', "'")) + '`' } else { 'none' })"
+W "- Last sharing engine error: $(if ($noClientLog) { 'no current engine.log; status unknown' } elseif ($lastEngineErr) { '`' + (Redact ($lastEngineErr -replace '`', "'")) + '`' } else { 'none' })"
 W ''
 W '## Bring-up (last radio start)'
 W ''
@@ -999,7 +1069,7 @@ W "- Computer: $(if ($cs) { "$($cs.Manufacturer) $($cs.Model)" })"
 W "- CPU: $cpu"
 W "- Edition: $(if ($cv) { $cv.EditionID }), $(if ($os) { $os.OSArchitecture })"
 W "- VBS: $(if ($dg) { @('off', 'configured', 'running')[[int]$dg.VirtualizationBasedSecurityStatus] } else { '?' }); services running: $(if ($dg) { ($dg.SecurityServicesRunning -join ',') } else { '?' }) (2 = HVCI / Memory Integrity)"
-W "- Processes: $($procs -join ', '); AirDrop engine: $(if ($engineRunning) { 'running' } else { 'not running' })"
+W "- Processes: $($procs -join ', '); AirDrop engine: $engineStatus"
 W ''
 
 W '## Wi-Fi card'
@@ -1008,7 +1078,7 @@ if ($card) {
   W "- Device: $($card.FriendlyName), status $($card.Status), class $($card.Class)"
   W "- Hardware ID: ``$(($card.InstanceId -split '\\')[1])``"
   $c = Classify-WifiCard $card.InstanceId $card.FriendlyName
-  if ($card.InstanceId -match '^PCI\\VEN_8086&DEV_(A840|7740)(?=&|\\|$)' -or $card.InstanceId -match '^USB\\VID_2357&PID_0150(?=&|\\|$)') {
+  if ($card.InstanceId -match '^PCI\\VEN_8086&DEV_(A840|7740)(?=&|\\|$)' -or $card.InstanceId -match '^USB\\VID_(?:2357&PID_0150|0BDA&PID_C820)(?=&|\\|$)') {
     W "- Chip: $($c.Chip); $($c.Status)"
   }
   W "- Driver: service $(Card-Prop 'DEVPKEY_Device_Service'), INF $(Card-Prop 'DEVPKEY_Device_DriverInfPath'), version $(Card-Prop 'DEVPKEY_Device_DriverVersion'), provider $(Card-Prop 'DEVPKEY_Device_DriverProvider')"
@@ -1209,7 +1279,7 @@ if ($start -ge 0) {
   W ''
   W '| Step | After | Line |'
   W '|---|---|---|'
-  Get-DiscoverySummary $attempt $engineLog | ForEach-Object { W (Redact $_) }
+  Get-DiscoverySummary $attempt $engineLog $noClientLog | ForEach-Object { W (Redact $_) }
   W ''
 }
 W 'Service (radio ready, AWDL channel and peers, Wi-Fi):'
@@ -1228,7 +1298,8 @@ $timeline = foreach ($line in ($serviceLog | Select-Object -Last 4000)) {
 $timeline | Select-Object -Last 40 | ForEach-Object { W (Redact $_) }
 W '```'
 W ''
-W 'Client (looking for devices, Bluetooth beacon, peers, transfers):'
+if ($noClientLog) { W 'Client: no current engine.log. Any entries below are historical, not evidence for this radio session.' }
+else { W 'Client (looking for devices, Bluetooth beacon, peers, transfers):' }
 W ''
 W '```'
 # Huawei Share's own reasons (#146): a refused record's fields and a failed

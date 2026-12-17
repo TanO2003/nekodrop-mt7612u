@@ -1198,7 +1198,9 @@ bool IwxDevice::run_init_sequence(std::string &error) {
          std::to_string(cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD)));
   if (_card.ma)
     _log("Ma: command versions STA_CONFIG " +
-         std::to_string(cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD)) + ", RX_BAID_CFG " +
+         std::to_string(cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD)) + ", SCD_QUEUE_CONFIG " +
+         std::to_string(cmd_version(IWX_DATA_PATH_GROUP, IWX_SCD_QUEUE_CONFIG_CMD)) + ", TLC_MNG_CONFIG " +
+         std::to_string(cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD)) + ", RX_BAID_CFG " +
          std::to_string(cmd_version(IWX_DATA_PATH_GROUP, IWX_RX_BAID_ALLOCATION_CONFIG_CMD)) +
          ", LINK_CONFIG " + std::to_string(cmd_version(IWX_MAC_CONF_GROUP, IWX_LINK_CONFIG_CMD)) +
          ", MAC_CONFIG " + std::to_string(cmd_version(IWX_MAC_CONF_GROUP, IWX_MAC_CONFIG_CMD)));
@@ -1705,7 +1707,6 @@ bool IwxDevice::set_same_channel_probe(bool on) {
 
 void IwxDevice::bz_recount_ba_tids() {
   _ba_tids = 0;
-  _ma_link_bssid = false;
   for (const auto &p : _bz_peers)
     if (p.used) _ba_tids |= p.valid;
 }
@@ -2116,6 +2117,16 @@ bool IwxDevice::add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uin
       }
     }
     bz_recount_ba_tids();
+    if (!err && _card.ma && _mac_added && _link_added && !_ma_link_bssid) {
+      /* Set the AWDL BSSID on link 0 immediately before ADDBA Response goes on
+       * the air so the peer's very first A-MPDU burst gets hardware Block Acks
+       * instead of stalling until the next tick(). */
+      _ma_link_bssid = true;
+      if (_ma_rx_logged > 40) _ma_rx_logged = 40;
+      const int berr = mld_link_modify(true, IWX_LINK_CONTEXT_MODIFY_RATES_INFO);
+      _log(std::string("Ma: link BSSID set") + (berr ? " (error " + std::to_string(berr) + ")" : ""));
+      if (berr) _ma_link_bssid = false;
+    }
     nic_unlock();
     return err == 0;
   }

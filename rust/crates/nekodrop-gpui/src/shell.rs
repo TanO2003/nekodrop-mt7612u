@@ -83,8 +83,8 @@ pub(super) fn snapshot(s: &Settings, state: &Snapshot) -> ShellUiSnapshot {
         allow_discoverable: s.discoverable,
         mode: state.wifi["mode"].as_str().unwrap_or("off").into(),
         auto_accept_mode: s.auto_accept_mode.clone(),
-        finder_look: s.finder_look,
-        drag_float_enabled: s.drag_float_window,
+        finder_look: state.finder_look,
+        drag_float_enabled: state.options.get(preferences::FLOAT_OPTION).copied().unwrap_or(false),
         drag_float_pinned: s.drag_float_pinned,
         drag_float_anchor: s.drag_float_anchor,
         drag_float_dock: s.drag_float_dock.clone(),
@@ -129,7 +129,10 @@ pub fn start(
     };
     let path = AppPaths::discover().map_err(|e| e.to_string())?.settings;
     let repo = SettingsRepository(path);
-    let settings = repo.load().map_err(|e| e.to_string())?;
+    let mut settings = repo.load().map_err(|e| e.to_string())?;
+    // The actor publishes the effective Finder state after loading modules.json.
+    settings.finder_look = base.state.finder_look;
+    settings.drag_float_window = false; // wait for the module-filtered snapshot
     L::use_lang(&settings.language);
     use nekodrop_win_shell::shell_reg;
     shell_reg::set_identity();
@@ -199,12 +202,14 @@ async fn drive(
                             }
                         }
                     }
-                    if settings.finder_look != s.finder_look {
-                        finder_sync = true;
-                    }
                     settings = s
                 }
             }
+            // Do not treat the initial snapshot as an instruction to open
+            // a Finder window on a background launch.
+            finder_sync = ui.state.version != 0 && ui.state.finder_look != state.finder_look;
+            settings.finder_look = state.finder_look;
+            settings.drag_float_window = state.options.get(preferences::FLOAT_OPTION).copied().unwrap_or(false);
             host.update(settings.clone(), snapshot(&settings, &state));
             if skin::changed(&ui.state, &state) && skin::activate(&state) {
                 let _ = cx.update(|cx| cx.refresh_windows());
@@ -444,6 +449,17 @@ fn hex_digit(c: u8) -> Option<u8> {
 mod transfer_tests {
     use super::{Settings, Snapshot, json, snapshot};
     use nekodrop_win_shell::tray::{TrayReceiveState::*, tray_receive_status};
+    #[test]
+    fn drag_float_requires_a_live_enabled_option() {
+        let raw = Settings { drag_float_window: true, ..Default::default() };
+        let mut s = Snapshot::default();
+        assert!(!snapshot(&raw, &s).drag_float_enabled);
+        s.options = vec![true; super::preferences::FLOAT_OPTION+1];
+        assert!(snapshot(&raw, &s).drag_float_enabled);
+        s.options[super::preferences::FLOAT_OPTION] = false;
+        assert!(!snapshot(&raw, &s).drag_float_enabled);
+    }
+
     #[test]
     fn transfer_state_priority_and_cleanup() {
         let mut s = Snapshot {

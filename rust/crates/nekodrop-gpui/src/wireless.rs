@@ -234,6 +234,12 @@ impl Ui {
         let viewport=(f32::from(w.viewport_size().height)-92.).max(1.);
         let root=d.child(at(16.,52.,forms::WIDTH-32.,32.).flex().items_center()
             .child(strong(label("Wi-Fi",20.,INK))));
+        let pan = cx.listener(|ui, e: &ScrollWheelEvent, w, cx| {
+            #[cfg(windows)]
+            if super::touch::pan_delta().is_some() {
+                ui.wheel(e, w, cx);
+            }
+        });
         let pane=|body:Div, bottom:f32| {
             let full=(bottom-40.+12.).max(viewport);
             root.child(at(0.,84.,forms::WIDTH,viewport)
@@ -241,7 +247,7 @@ impl Ui {
                 .track_scroll(&self.scroll)
                 .overflow_y_scroll()
                 .child(div().relative().w_full().h(px(full)).flex_shrink_0()
-                    .child(body)))
+                    .on_scroll_wheel(pan).child(body)))
         };
         d=at(0.,-40.,forms::WIDTH,viewport);
         let wifi = &self.state.wifi;
@@ -403,9 +409,9 @@ impl Ui {
                         actions,
                         90.,
                         if self.wlan.portal_copied {
-                            "已复制"
+                            L::t("plugin.copied")
                         } else {
-                            "复制地址"
+                            L::t("wifi.copyIP")
                         },
                         12.,
                         if self.wlan.portal_copied { GREEN } else { TEAL },
@@ -721,7 +727,7 @@ impl Ui {
                             confirm::open(
                                 cx,
                                 w,
-                                format!("忘记网络 {name}？"),
+                                L::f("wifi.forgetName", &[&name]),
                                 L::t("wifi.forget"),
                                 move |s, _| s.dispatch(action),
                             )

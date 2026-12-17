@@ -76,20 +76,80 @@ impl Art {
             tile.bg(gpui::rgb(0x24272e))
                 .child(img(self.github.clone()).size_full())
         } else {
-            let mix = |base, a| {
-                self.accent.blend(Rgba {
-                    a,
-                    ..gpui::rgb(base)
-                })
-            };
-            tile.bg(linear_gradient(
-                135.,
-                linear_color_stop(mix(0xffffff, 0.32), 0.),
-                linear_color_stop(mix(0x001725, 0.21), 1.),
-            ))
-            .child(img(self.cat.clone()).size_full())
+            tile.bg(cat_tile(self.accent)).child(img(self.cat.clone()).size_full())
         }
     }
+}
+
+fn cat_tile(color: Rgba) -> Background {
+    let mix = |base, a| color.blend(Rgba { a, ..gpui::rgb(base) });
+    linear_gradient(
+        135.,
+        linear_color_stop(mix(0xffffff, 0.32), 0.),
+        linear_color_stop(mix(0x001725, 0.21), 1.),
+    )
+}
+
+// Normalized coordinates. Clip the liquid itself, not the cat: GPUI's
+// rectangular overflow mask would otherwise leak outside the rounded tile.
+fn water_span(x: f32, level: f32, phase: f32, still: bool) -> (f32, f32) {
+    let r = 0.23;
+    let d = (r - x.min(1. - x)).max(0.);
+    let edge = r - (r * r - d * d).max(0.).sqrt();
+    let ripple = if still { 0. } else {
+        let amplitude = 0.022_f32.min(level.min(1. - level) * 0.45);
+        amplitude * ((TAU * x - phase * 3.4).sin() + 0.26 * (2. * TAU * x + phase * 2.2).sin())
+    };
+    ((1. - level + ripple).clamp(edge, 1. - edge), 1. - edge)
+}
+
+pub(super) fn download_logo(
+    x: f32, y: f32, w: f32, download: &motion::Download, still: bool, win: &Window,
+) -> Div {
+    let art = Art::current();
+    let (fade, level, phase) = download.frame(Instant::now(), still);
+    if !still && (fade < 1. || download.filling(level)) {
+        win.request_animation_frame();
+    }
+    let accent = art.accent;
+    let gray = accent.blend(Rgba { a: fade, ..gpui::rgb(0x82868c) });
+    let mut tile = at(x, y, w, w).rounded(px(w * 0.23))
+        .bg(cat_tile(if level >= 1. { accent } else { gray }));
+    if level > 0. && level < 1. {
+        tile = tile.child(canvas(|_, _, _| (), move |bounds, _, win, _| {
+            let mut path = PathBuilder::fill();
+            const STEPS: usize = 80;
+            let mut floor = [0.; STEPS + 1];
+            for (i, bottom) in floor.iter_mut().enumerate() {
+                let u = i as f32 / STEPS as f32;
+                let (top, base) = water_span(u, level, phase, still);
+                *bottom = base;
+                let p = bounds.origin + point(px(w * u), px(w * top));
+                if i == 0 { path.move_to(p); } else { path.line_to(p); }
+            }
+            for (i, base) in floor.iter().enumerate().rev() {
+                path.line_to(bounds.origin + point(px(w * i as f32 / STEPS as f32), px(w * base)));
+            }
+            path.close();
+            if let Ok(shape) = path.build() {
+                win.paint_path(shape, cat_tile(accent));
+            }
+        }).absolute().size_full());
+    }
+    tile.child(img(art.cat.clone()).size_full())
+}
+
+#[::core::prelude::v1::test]
+fn water_stays_in_tile_and_obeys_reduced_motion() {
+    for i in 0..=100 {
+        let x = i as f32 / 100.;
+        let (top, bottom) = water_span(x, 0., 1., false);
+        assert_eq!(top, bottom);
+        assert_eq!(water_span(x, 0.5, 1., true).0, 0.5);
+        let (top, bottom) = water_span(x, 1., 1., false);
+        assert!((top + bottom - 1.).abs() < 0.0001);
+    }
+    assert_ne!(water_span(0., 0.5, 1., false), water_span(0., 0.5, 0., false));
 }
 
 fn link(d: Div, id: usize, path: &'static str, cx: &mut Context<Ui>) -> Stateful<Div> {
@@ -162,7 +222,7 @@ fn button_width(cx: &App, label: &str) -> f32 {
 }
 
 impl Ui {
-    pub(super) fn about_header(&self, root: Div, top: &mut f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn about_header(&self, root: Div, top: &mut f32, win: &Window, cx: &mut Context<Self>) -> Div {
         let art = Art::current();
         let release = self.state.update_tag.clone();
         let status = if self.state.update_status.is_empty() {
@@ -172,7 +232,7 @@ impl Ui {
         };
         let detail = forms::height(cx, &status, 280.);
         let h = 112. + detail;
-        let title = L::t(if release.is_some() {
+        let title = L::t(if release.is_some() || self.state.download.is_some() {
             "update.now"
         } else {
             "store.checkUpdates"
@@ -186,7 +246,7 @@ impl Ui {
                 .opacity(0.65),
         );
         // One soft highlight on entry, no continuous rendering while idle.
-        if !self.still {
+        if !self.still && self.state.download.is_none() {
             head = head.child(
                 at(10., 13., 62., 62.)
                     .rounded(px(16.))
@@ -198,17 +258,20 @@ impl Ui {
                     ),
             );
         }
+        let (logo, action) = if let Some(d) = &self.state.download {
+            (download_logo(16., 19., 50., d, self.still, win),
+             button(80., h - 49., w, 32., L::t("update.now"), true).opacity(0.5).into_any_element())
+        } else {
+            (art.logo(16., 19., 50., false),
+             click(button(80., h - 49., w, 32., title, true), 930, cx,
+                move |s, _, _| s.dispatch(live::Action::Update(release.clone()))).into_any_element())
+        };
         head = head
-            .child(art.logo(16., 19., 50., false))
+            .child(logo)
             .child(strong(txt(80., 29., 102., "nekodrop", 19., INK)))
             .child(txt(184., 31., 140., nekodrop_core::APP_VERSION, 12., SUB))
             .child(forms::note(80., 47., 280., detail, status))
-            .child(click(
-                button(80., h - 49., w, 32., title, true),
-                930,
-                cx,
-                move |s, _, _| s.dispatch(live::Action::Update(release.clone())),
-            ))
+            .child(action)
             .child(link(
                 button(88. + w, h - 49., b, 32., notes, false),
                 926_001,

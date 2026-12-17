@@ -8,6 +8,7 @@ export GITHUB_REF=refs/heads/main GITHUB_RUN_NUMBER=42 GITHUB_REPOSITORY=example
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 export GITHUB_OUTPUT="$root/outputs"
+export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_STEP_SUMMARY="$root/summary"
 git init -q -b main "$root/upstream"
 cd "$root/upstream"
 mkdir -p installer .github/workflows
@@ -53,4 +54,11 @@ if check conflict >"$root/conflict.log" 2>&1; then exit 1; fi
 grep -q 'manual conflict resolution' "$root/conflict.log"
 test ! -s "$GITHUB_OUTPUT"
 test ! -e candidate.bundle
-echo 'USB release tests passed (unchanged, forced, merge, conflict)'
+GITHUB_EVENT_NAME=schedule check scheduled
+grep -qx build=false "$GITHUB_OUTPUT"
+grep -q radio "$GITHUB_STEP_SUMMARY"
+test ! -e candidate.bundle
+REBUILD=true check pinned
+test "$(git rev-parse HEAD)" = "$(git -C "$root/fork" rev-parse HEAD)"
+git bundle verify candidate.bundle
+echo 'USB release tests passed (unchanged, forced, merge, conflict, scheduled, pinned)'

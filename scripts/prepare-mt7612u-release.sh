@@ -8,6 +8,9 @@ else
   git fetch --no-tags . HEAD
 fi
 upstream=$(git rev-parse FETCH_HEAD)
+if [[ ${REBUILD:-false} == true ]]; then
+  upstream=$(git merge-base "$base" "$upstream")
+fi
 git switch -c mt7612u-candidate
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -20,12 +23,22 @@ if ! git merge-base --is-ancestor "$upstream" "$base"; then
   git restore --source="$base" --staged --worktree -- .github/workflows
   if [[ -n $(git diff --name-only --diff-filter=U) ]]; then
     git diff --name-only --diff-filter=U
+    if [[ ${GITHUB_EVENT_NAME:-} == schedule ]]; then
+      echo '::warning::Sync blocked by upstream conflicts. Build and publication skipped.'
+      {
+        echo "### Manual merge required for upstream $upstream"
+        echo 'No release or branch was changed. Conflicting files:'
+        git diff --name-only --diff-filter=U | sed 's/^/    /'
+      } >> "$GITHUB_STEP_SUMMARY"
+      echo 'build=false' >> "$GITHUB_OUTPUT"
+      exit 0
+    fi
     echo '::error::Upstream merge needs manual conflict resolution. No branch or release was changed.'
     exit 1
   fi
   git commit -m "Merge nekodrop upstream ${upstream:0:12}"
 elif [[ ${REBUILD:-false} != true ]]; then
-  tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=15" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // ""')
+  tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=15" --jq '[.[] | select(.draft == false)][0].tag_name // ""')
   if [[ -n "$tag" ]] && [[ $(git rev-parse -q --verify "$tag^{commit}" || true) == "$base" ]]; then
     echo 'No upstream or fork changes since the last release.'
     exit 0

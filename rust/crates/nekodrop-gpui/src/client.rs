@@ -74,11 +74,16 @@ impl Ui {
                 let _ = (a, b);
             }
         }
+        // Keep an unsaved switch only while its module stays installed.
+        if self.page != Settings || self.state.version == 0 || !state.finder_installed
+            || !self.state.finder_installed
+        {
+            self.finder_look = state.finder_look;
+        }
         if self.page != Settings || self.state.version == 0 {
             self.name = state.name.clone();
             self.accent = state.accent.clone();
             self.sort = state.sort;
-            self.finder_look = state.finder_look;
             self.language = state.language.clone();
             self.sort_language = state.sort_language.clone();
             self.hub = state.hub;

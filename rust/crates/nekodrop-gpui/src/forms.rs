@@ -10,6 +10,68 @@ pub const GAP: f32 = 12.;
 pub fn grid(n: f32) -> f32 {
     (n / 4.).ceil() * 4.
 }
+// GPUI treats each CJK punctuation mark as a possible line start. Move a
+// short preceding phrase with it and measure the same text that we paint.
+const CLOSING: &str = "，。、：；！？）》」』】〕”’";
+fn adjust_break(line: &str, boundary: usize) -> usize {
+    let Some((before, after)) = line.split_at_checked(boundary) else { return boundary };
+    // If only one or two characters of the next sentence fit, move the
+    // entire sentence down rather than splitting its first word.
+    if let Some((i, c)) = before.char_indices().rev().take(3).find(|(_, c)| "。！？".contains(*c)) {
+        let next = i + c.len_utf8();
+        if !line[next..].starts_with(|c| CLOSING.contains(c)) {
+            return next;
+        }
+    }
+    if !after.starts_with(|c| CLOSING.contains(c)) { return boundary; }
+    for (i, c) in before.char_indices().rev() {
+        if !CLOSING.contains(c) && !c.is_whitespace() {
+            if let Some((j, sep)) = before[..i].char_indices().rev().take(10)
+                .find(|(_, c)| "。；，、 ".contains(*c))
+            {
+                let next = j + sep.len_utf8();
+                if !line[next..].starts_with(|c| CLOSING.contains(c)) {
+                    return next;
+                }
+            }
+            return if i == 0 { boundary } else { i };
+        }
+    }
+    boundary
+}
+
+pub fn wrap_hint(cx: &App, text: String, width: f32) -> String {
+    if !text.contains(|c| CLOSING.contains(c)) { return text; }
+    let mut wrapper = cx.text_system().line_wrapper(font(ui_face()), px(12.));
+    let mut out = String::with_capacity(text.len());
+    for (i, mut line) in text.split('\n').enumerate() {
+        if i > 0 { out.push('\n'); }
+        loop {
+            let boundary = wrapper.wrap_line(&[LineFragment::Text { text: line }], px(width - 4.))
+                .next().map(|b| b.ix);
+            let Some(at) = boundary else { break };
+            let split = adjust_break(line, at);
+            if split == 0 || split >= line.len() || !line.is_char_boundary(split) { break; }
+            out.push_str(&line[..split]);
+            out.push('\n');
+            line = &line[split..];
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+#[::core::prelude::v1::test]
+fn cjk_closing_marks_travel_with_the_preceding_phrase() {
+    for (text, tail) in [("离线时，保存在本机。", "。"), ("连接中，稍后重试", "，稍后重试"),
+                         ("如遇断流请关闭）。", "）。"), ("如遇断流请关闭）。", "。")] {
+        let at = adjust_break(text, text.len() - tail.len());
+        assert!(at > 0 && !text[at..].starts_with(|c| CLOSING.contains(c)));
+    }
+    assert_eq!(adjust_break("普通换行", 6), 6);
+    assert_eq!(adjust_break("完成。适用于", "完成。适".len()), "完成。".len());
+}
+
 pub fn height(cx: &App, text: &str, width: f32) -> f32 {
     grid(module_fields::wrapped_height(cx, text, width, 12.))
 }
@@ -60,6 +122,7 @@ impl Group {
     ) -> f32 {
         let x = if nested { 56. } else { 32. };
         let w = END - x - control - 16.;
+        let hint = wrap_hint(cx, hint, w);
         let detail = height(cx, &hint, w);
         let h = if hint.is_empty() { 52. } else { 48. + detail };
         let mut row = div().when(self.height > 40., |d| d.child(rule(x, 0.)));

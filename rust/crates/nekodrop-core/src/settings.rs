@@ -66,6 +66,7 @@ pub const KNOWN_SETTINGS_KEYS: &[&str] = &[
     "Accent",
     "ColorMode",
     "CardRadius",
+    "UiFont",
     "MtaOn",
     "LocalSendOn",
     "QuickShareOn",
@@ -157,6 +158,8 @@ pub struct Settings {
     /// Window color scheme, independent of the selected theme pack.
     pub color_mode: String,
     pub card_radius: Option<u8>,
+    /// Empty follows Windows. The renderer validates the family locally.
+    pub ui_font: String,
     pub mta_on: bool,
     pub local_send_on: bool,
     pub quick_share_on: bool,
@@ -229,6 +232,7 @@ impl Default for Settings {
             accent: String::new(),
             color_mode:"system".into(),
             card_radius: None,
+            ui_font: String::new(),
             mta_on: false,
             local_send_on: false,
             quick_share_on: false,
@@ -572,6 +576,17 @@ mod tests {
         second.device_name = "Round Trip 2".to_string();
         second.save(&path).unwrap();
         assert_eq!(Settings::load(&path).device_name, "Round Trip 2");
+    }
+
+    #[test]
+    fn ui_font_defaults_to_auto_and_can_be_reset() {
+        let dir = test_dir("ui-font");
+        let repo = SettingsRepository(dir.join("settings.json"));
+        assert!(repo.load().unwrap().ui_font.is_empty());
+        for name in ["Microsoft YaHei UI", ""] {
+            repo.update(&serde_json::json!({"UiFont":name})).unwrap();
+            assert_eq!(repo.load().unwrap().ui_font, name);
+        }
     }
 
     #[test]

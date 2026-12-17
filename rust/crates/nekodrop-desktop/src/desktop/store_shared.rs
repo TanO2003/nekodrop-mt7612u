@@ -225,13 +225,12 @@ impl Desktop {
             | "set_builtin_modules" => {
                 let tmp = tempfile::tempdir().map_err(err)?;
                 let mut ids = Vec::new();
-                let before_plus = if cmd == "set_builtin_modules" {
+                let before_modules = if cmd == "set_builtin_modules" {
                     let path = self.core.paths().plugins.with_file_name("modules.json");
-                    Some(load_enabled_modules(&path).has(Modules::APPLE_ID_PLUS))
+                    Some(load_enabled_modules(&path))
                 } else {
                     None
                 };
-                let mut plus_after = None;
                 let args = match cmd {
                     "install_store_plugin" => {
                         let entry = find_package(self, &a["entry"])?;
@@ -274,11 +273,6 @@ impl Desktop {
                     "set_builtin_modules" => {
                         let modules: Vec<String> =
                             serde_json::from_value(a["modules"].clone()).map_err(err)?;
-                        plus_after = Some(
-                            modules
-                                .iter()
-                                .any(|m| m.eq_ignore_ascii_case(Modules::APPLE_ID_PLUS)),
-                        );
                         vec!["modules".into(), modules.join(",")]
                     }
                     _ => {
@@ -299,11 +293,41 @@ impl Desktop {
                     self.core.reload_plugins();
                 }
                 drop(change);
-                if let (Some(before), Some(after)) = (before_plus, plus_after) {
-                    if before != after {
-                        self.core
-                            .update_settings(&json!({ "AppleIdPlusOn": after }))
-                            .map_err(err)?;
+                if let Some(before) = before_modules {
+                    let path = self.core.paths().plugins.with_file_name("modules.json");
+                    let after = load_enabled_modules(&path);
+                    let mut patch = json!({});
+                    for (id, key) in [
+                        (Modules::APPLE_ID_PLUS, "AppleIdPlusOn"),
+                        (Modules::FINDER, "FinderLook"),
+                        (Modules::RELAY, "RelayOn"),
+                        (Modules::LOCAL_SEND, "LocalSendOn"),
+                        (Modules::QUICK_SHARE, "QuickShareOn"),
+                        (Modules::HUAWEI, "HuaweiShareOn"),
+                        (Modules::XIAOMI, "XiaomiShareOn"),
+                        (Modules::MTA, "MtaOn"),
+                    ] {
+                        // A fresh account helper installation is not consent.
+                        if before.has(id) != after.has(id)
+                            && (!after.has(id) || id == Modules::APPLE_ID_PLUS || id == Modules::FINDER)
+                        {
+                            patch[key] = json!(false);
+                        }
+                    }
+                    if patch != json!({}) {
+                        self.core.update_settings(&patch).map_err(err)?;
+                    }
+                    if before.listed(Modules::CLASH) != after.listed(Modules::CLASH) {
+                        let app = path.parent().ok_or("missing app folder")?.to_owned();
+                        let enable = after.listed(Modules::CLASH);
+                        if !enable || self.core.settings().map_err(err)?.clash_link != "off" {
+                            let ok = tokio::task::spawn_blocking(move || {
+                                use nekodrop_win_platform::clash_tun;
+                                if enable { clash_tun::start_watcher(&app) }
+                                else { clash_tun::stop_watcher(&app) }
+                            }).await.map_err(err)?;
+                            if !ok { return Err("Clash TUN watcher update failed".into()); }
+                        }
                     }
                 }
                 Ok(json!(message))

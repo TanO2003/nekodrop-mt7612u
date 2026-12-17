@@ -35,6 +35,13 @@ const MAX_NAME_STEPS: usize = 128;
 const HOST_TYPES: [u8; 6] = [0, 4, 0, 0, 0, 0x08];
 pub const QUERY_PERIOD: Duration = Duration::from_millis(500);
 
+// Keep draining all three sockets and servicing timers every 500 ms. Only
+// unsolicited queries slow down during bulk I/O; never delay the first one.
+fn next_query(elapsed: Option<Duration>, bulk: bool) -> Duration {
+    let period = if bulk { QUERY_PERIOD * 4 } else { QUERY_PERIOD };
+    elapsed.map_or(Duration::ZERO, |age| period.saturating_sub(age))
+}
+
 pub fn encode_name(name: &str, out: &mut Vec<u8>) {
     for label in name.trim_end_matches('.').split('.') {
         let raw = label.as_bytes();
@@ -746,6 +753,10 @@ impl Browser {
     }
 
     pub async fn poll(&mut self) {
+        self.poll_during_transfer(false).await;
+    }
+
+    pub(crate) async fn poll_during_transfer(&mut self, bulk: bool) {
         let was_paused = self.link.paused();
         if let Some(wait) = self.link.retry_socket(&mut self.sock, self.index, QUERY_PERIOD) {
             tokio::time::sleep(wait).await;
@@ -754,7 +765,7 @@ impl Browser {
         if was_paused {
             self.eph_sock = open_ephemeral_socket(self.index).ok();
         }
-        if self.last_asked.is_none_or(|t| t.elapsed() >= QUERY_PERIOD) {
+        if next_query(self.last_asked.map(|t| t.elapsed()), bulk).is_zero() {
             self.last_asked = Some(Instant::now());
             let qs = self.instances.questions();
             let mode = query_mode_for_step(self.query_step, self.eph_sock.is_some());
@@ -788,9 +799,7 @@ impl Browser {
                 }
             }
         }
-        let wait = self
-            .last_asked
-            .map_or(QUERY_PERIOD, |t| QUERY_PERIOD.saturating_sub(t.elapsed()));
+        let wait = next_query(self.last_asked.map(|t| t.elapsed()), bulk).min(QUERY_PERIOD);
         enum RecvEvent {
             Timeout,
             Sock(std::io::Result<(usize, SocketAddr)>),
@@ -918,6 +927,14 @@ mod tests {
         let q = query(&inst.questions());
         let (qs, qu) = questions(&q);
         assert!(!qu && qs.contains(&("_airdrop._tcp.local".to_string(), TYPE_PTR)));
+    }
+
+    #[test]
+    fn bulk_queries_are_paced_without_delaying_initial_or_resumed_discovery() {
+        assert_eq!(next_query(None, true), Duration::ZERO);
+        assert_eq!(next_query(Some(QUERY_PERIOD), false), Duration::ZERO);
+        assert_eq!(next_query(Some(QUERY_PERIOD), true), Duration::from_millis(1500));
+        assert_eq!(next_query(Some(Duration::from_secs(2)), true), Duration::ZERO);
     }
 
     #[test]

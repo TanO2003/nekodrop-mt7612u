@@ -112,6 +112,9 @@ struct Inner {
     peers: HashMap<String, Peer>,
     shy_said: usize,
     hold_until: HashMap<String, Instant>,
+    // A held device can be waiting for /Ask, rotating or already finished.
+    // Only real upload progress earns a short quiet interval.
+    last_upload: Option<Instant>,
     beacon: Option<Arc<Beacon>>,
     beacon_held: bool,
     last_receiving: Instant,
@@ -134,6 +137,7 @@ impl Inner {
             peers: HashMap::new(),
             shy_said: 0,
             hold_until: HashMap::new(),
+            last_upload: None,
             beacon: None,
             beacon_held: false,
             last_receiving: Instant::now(),
@@ -145,6 +149,10 @@ impl Inner {
             own: None,
             addr_gen: 0,
         }
+    }
+
+    fn uploading(&self, now: Instant) -> bool {
+        self.last_upload.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(750))
     }
 
     fn endpoint(&self, certificate: &CertificateDer<'_>) -> Option<(Ipv6Addr, u16)> {
@@ -552,13 +560,17 @@ async fn run_looking(
     );
 
     loop {
-        let own_now = inner.lock().unwrap_or_else(|e| e.into_inner()).own;
+        let (own_now, uploading) = {
+            let g = inner.lock().unwrap_or_else(|e| e.into_inner());
+            (g.own, g.uploading(Instant::now()))
+        };
         if let Some(a) = own_now.filter(|a| Some(*a) != browser.own()) {
             let old = browser.own();
             browser.set_own(a, old);
         }
+        let bulk = uploading || incoming.receiving_for().is_some();
         tokio::select! {
-            _ = browser.poll() => {}
+            _ = browser.poll_during_transfer(bulk) => {}
             _ = stop_rx.changed() => break,
         }
         if *stop_rx.borrow() {
@@ -578,7 +590,7 @@ async fn run_looking(
         };
         reconcile(&located, &incoming, scope, &stop_rx, &events, &tls, &inner);
         yield_beacon(&inner, &incoming);
-        if !incoming.busy() {
+        if !uploading && !incoming.busy() {
             repulse_pending(&inner);
             wake_again_unanswered(&inner);
         }
@@ -770,7 +782,7 @@ async fn probe_peer(
             let allow = {
                 let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
                 let now = Instant::now();
-                if !g.beacon_held && g.last_repulse.is_none_or(|t| now.duration_since(t) >= BEACON_REPULSE_COOLDOWN) {
+                if !g.uploading(now) && !g.beacon_held && g.last_repulse.is_none_or(|t| now.duration_since(t) >= BEACON_REPULSE_COOLDOWN) {
                     g.last_repulse = Some(now);
                     true
                 } else {
@@ -877,7 +889,7 @@ impl Sending {
             },
         };
         let total = if valid_urls.is_some() { 0 } else { sender::archive_bytes(&files) };
-        let looking_for_cb = self.looking.clone();
+        let upload_state = self.looking.lock().await.inner.clone();
         let pk_cb = peer_key.clone();
         let watch = SendWatch::new(
             self.events.clone(),
@@ -885,9 +897,12 @@ impl Sending {
             total,
             certificate,
             Box::new(move || {
-                if let Ok(l) = looking_for_cb.try_lock() {
-                    l.keep_alive(&pk_cb, Duration::from_secs(6));
-                }
+                let now = Instant::now();
+                let mut g = upload_state.lock().unwrap_or_else(|e| e.into_inner());
+                g.last_upload = Some(now);
+                let until = now + Duration::from_secs(6);
+                let held = g.hold_until.entry(pk_cb.clone()).or_insert(until);
+                *held = (*held).max(until);
             }),
         );
         self.watches.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), watch.clone());
@@ -1140,6 +1155,17 @@ async fn finish_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_only_backs_off_for_recent_payload_not_offer_or_post_send_hold() {
+        let mut g = Inner::new();
+        let now = Instant::now();
+        g.hold_until.insert("peer".into(), now + Duration::from_secs(15));
+        assert!(!g.uploading(now));
+        g.last_upload = Some(now);
+        assert!(g.uploading(now + Duration::from_millis(500)));
+        assert!(!g.uploading(now + Duration::from_millis(750)));
+    }
 
     fn peer() -> Peer {
         Peer {

@@ -25,6 +25,10 @@ fn pairing() -> Result<std::sync::MutexGuard<'static, Option<XiaomiSharePairing>
         .map_err(|_| "小米互传配对状态不可用".to_owned())
 }
 
+pub(crate) fn reset_pairing() {
+    if let Ok(mut p) = pairing() { *p = None; }
+}
+
 /// 处理 Engine 的 `pairing_ready` 事件，记录手机可连接的地址与端口。
 pub(crate) fn pairing_ready(frame: &Value) {
     if frame["protocol"] != "xiaomi" || frame["data"]["event"] != "pairing_ready" {
@@ -54,6 +58,10 @@ pub(crate) fn pairing_ready(frame: &Value) {
 /// 时参与 payload。
 pub(crate) fn pairing_info(core: &CoreRuntime, args: &Value) -> Result<Value, String> {
     let mut state = pairing()?;
+    if !core.module_enabled(nekodrop_core::modules::Modules::XIAOMI) {
+        *state = None;
+        return Err("小米互传模块未安装".into());
+    }
     let pairing = state.get_or_insert_with(XiaomiSharePairing::default);
     if pairing.pairing().is_none() {
         core.protocol(
@@ -131,6 +139,8 @@ pub fn open(parent: &Ui, cx: &mut App) {
         },
         move |window, cx| {
             placement::place(window, target);
+            #[cfg(windows)]
+            touch::install(placement::handle(window));
             window.set_window_title(&title);
             let owner = owner.clone();
             let live = live.clone();

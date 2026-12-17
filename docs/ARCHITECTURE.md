@@ -2,7 +2,7 @@
 
 English · [简体中文](ARCHITECTURE.zh-CN.md) · [Back to README](readme/README.en.md) · [How it works](HOW-IT-WORKS.md)
 
-This is the architecture of nekodrop `v3.3.0`. The client, written in Rust with GPUI, handles interaction. Rust engines transfer files, a Rust service manages the network adapter, and the radio drivers are written in C / C++.
+This is the architecture of nekodrop `v3.3.4+` (Stable and newer). The client, written in Rust with GPUI, handles interaction. Rust engines transfer files, a Rust service manages the network adapter, and the radio drivers are written in C / C++.
 
 Versions 3.2.x and earlier use a C# WPF client. Its source stays in `app/` and no longer ships in new installers.
 
@@ -62,7 +62,7 @@ flowchart TB
     subgraph Driver["Pure User-Mode Radio & Hardware (No Kernel Driver by Default)"]
         direction TB
         Fw["Wi-Fi Firmware<br/>Downloaded per card at setup · SHA-256 checked"]
-        Radio["5 User-Mode Radio Programs (C / C++ · one per chip)<br/>Intel: iwxradio (AX200~AX211 / AX203 / 9560 / BE200 / BE201)<br/>MediaTek: mtradio (MT7902 / MT7925 / MT7927) · mtkradio (MT7921 / MT7922)<br/>Realtek: devourer (RTL8852BE / CE / RTL8822CE) · rtw89radio (RTL8922AE), AirDrop only"]
+        Radio["5 User-Mode Radio Programs (C / C++ · one per chip)<br/>Intel: iwxradio (AX200~AX211 / AX203 / 9560 / BE200 / BE201 / BE211)<br/>MediaTek: mtradio (MT7902 / MT7925 / MT7927) · mtkradio (MT7920 / MT7921 / MT7922)<br/>Realtek: devourer (RTL8852BE / CE / RTL8822CE / USB RTL8832CU · 8821CU) · rtw89radio (RTL8922AE), AirDrop only"]
         Proxy["UMDF Register-Proxy Driver (winawdl_regproxy) · WinUSB for USB cards<br/>User-Mode DMA · No Secure Boot Off / No Test Signing"]
         Nic["PCIe / CNVi / USB Wi-Fi Card<br/>MAC 0: AWDL (ch 6 / 44 / 149) · MAC 1: Router Wi-Fi Station"]
         Fw --> Radio
