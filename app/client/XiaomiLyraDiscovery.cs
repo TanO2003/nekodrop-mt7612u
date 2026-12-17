@@ -38,7 +38,7 @@ internal static class XiaomiLyraDiscovery
             }
             catch (Exception) { }
         };
-        mdns.Start();
+        StartSingleScan(mdns);
         var deadline = DateTimeOffset.UtcNow + timeout;
         try
         {
@@ -79,6 +79,21 @@ internal static class XiaomiLyraDiscovery
                 .Select(item => item.Build())
                 .DistinctBy(item => $"{item.Ip}:{item.Port}")
                 .ToArray();
+        }
+    }
+
+    // Makaretu.Dns.Multicast 0.27.0 registers a static NetworkChange handler
+    // on Windows that neither Stop nor Dispose removes. Each short scan already
+    // has a fixed adapter snapshot. Let the next scan pick up address changes.
+    internal static void StartSingleScan(MulticastService service)
+    {
+        var handler = typeof(MulticastService).GetMethod("OnNetworkAddressChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.CreateDelegate<NetworkAddressChangedEventHandler>(service);
+        try { service.Start(); }
+        finally
+        {
+            if (handler is not null) NetworkChange.NetworkAddressChanged -= handler;
         }
     }
 

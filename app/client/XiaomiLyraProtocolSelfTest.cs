@@ -9,6 +9,15 @@ namespace NekoDrop;
 
 internal static class XiaomiLyraProtocolSelfTest
 {
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static WeakReference RunEmptyScan()
+    {
+        using var service = new Makaretu.Dns.MulticastService(nics => nics.Take(0)) { UseIpv6 = false };
+        XiaomiLyraDiscovery.StartSingleScan(service);
+        service.Stop();
+        return new WeakReference(service);
+    }
+
     internal static int Run()
     {
         try
@@ -17,6 +26,14 @@ internal static class XiaomiLyraProtocolSelfTest
             // from IPNetwork2. 5.x renamed that type, so discovery threw every 6 s (#310).
             try { System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Makaretu.Dns.MulticastService).TypeHandle); }
             catch (TypeInitializationException e) { throw new InvalidOperationException("mDNS cannot start: " + (e.InnerException?.Message ?? e.Message)); }
+
+            var scans = Enumerable.Range(0, 100).Select(_ => RunEmptyScan()).ToArray();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            int retained = scans.Count(scan => scan.IsAlive);
+            if (retained != 0)
+                throw new InvalidOperationException($"mDNS retained {retained} of {scans.Length} disposed scans");
 
             if (XiaomiLyraDiscovery.IsVirtual("nekodrop", "TAP-Windows Adapter V9") ||
                 !XiaomiLyraDiscovery.IsVirtual("VPN", "TAP-Windows Adapter V9") ||
