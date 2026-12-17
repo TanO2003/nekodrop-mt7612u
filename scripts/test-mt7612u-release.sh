@@ -34,6 +34,10 @@ check() {
 }
 check unchanged
 test ! -s "$GITHUB_OUTPUT" && test ! -e candidate.bundle || exit 1
+echo reviewed-again >"$root/fork/.github/workflows/release.yml"
+git -C "$root/fork" commit -qam workflow-only
+check workflow_only
+test ! -s "$GITHUB_OUTPUT" && test ! -e candidate.bundle || exit 1
 REBUILD=true check forced
 grep -qx version=3.3.4.42 "$GITHUB_OUTPUT"
 git bundle verify candidate.bundle
@@ -44,7 +48,7 @@ git add .
 git commit -qm feature
 check merged
 test "$(cat feature)" = new
-test "$(cat .github/workflows/release.yml)" = reviewed
+test "$(cat .github/workflows/release.yml)" = reviewed-again
 test "$(cat radio)" = usb
 git bundle verify candidate.bundle
 cd "$root/upstream"
@@ -61,4 +65,4 @@ test ! -e candidate.bundle
 REBUILD=true check pinned
 test "$(git rev-parse HEAD)" = "$(git -C "$root/fork" rev-parse HEAD)"
 git bundle verify candidate.bundle
-echo 'USB release tests passed (unchanged, forced, merge, conflict, scheduled, pinned)'
+echo 'USB release tests passed (unchanged, workflow-only, forced, merge, conflict, scheduled, pinned)'

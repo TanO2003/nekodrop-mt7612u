@@ -39,8 +39,10 @@ if ! git merge-base --is-ancestor "$upstream" "$base"; then
   git commit -m "Merge nekodrop upstream ${upstream:0:12}"
 elif [[ ${REBUILD:-false} != true ]]; then
   tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=15" --jq '[.[] | select(.draft == false)][0].tag_name // ""')
-  if [[ -n "$tag" ]] && [[ $(git rev-parse -q --verify "$tag^{commit}" || true) == "$base" ]]; then
-    echo 'No upstream or fork changes since the last release.'
+  if [[ -n "$tag" ]] && git merge-base --is-ancestor "refs/tags/$tag" "$base" &&
+     git diff --quiet "refs/tags/$tag" "$base" -- . ':(exclude).github/workflows/**' \
+       ':(exclude)scripts/prepare-mt7612u-release.sh' ':(exclude)scripts/test-mt7612u-release.sh'; then
+    echo 'No installer changes since the last release.'
     exit 0
   fi
 fi

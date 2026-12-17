@@ -143,7 +143,12 @@ jobs:
           set -euo pipefail
           git fetch ./candidate.bundle refs/heads/mt7612u-candidate
           test "$(git rev-parse FETCH_HEAD)" = "$REVISION"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$BASE"
+          current=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$current" != "$BASE" ]]; then
+            echo "::notice::main advanced to $current during the build. Skipping obsolete release $VERSION."
+            echo "Skipped $VERSION because main advanced from $BASE to $current." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           asset="dist/nekodrop-${VERSION}-setup.exe"
           digest=$(sha256sum "$asset" | cut -d ' ' -f1)
           printf 'MT7612U USB 专用版 · Rust / GPUI\n\n仅支持已绑定 WinUSB 的 0E8D:7612。保留 Windows 内置 Wi-Fi，不安装 PCI 驱动或 TAP。安装包未签名。已通过离线自测，仍需真机验证。\n\nUpstream: %s\n\nBuild commit: %s\n\nSHA-256: `%s`\n' "$UPSTREAM" "$REVISION" "$digest" > release-notes.md
