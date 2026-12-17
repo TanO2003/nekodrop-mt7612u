@@ -66,7 +66,7 @@
 | **LocalSend** (v2, expérimental) | Android · iOS · macOS · Windows · Linux | App LocalSend requise | Solution de secours LAN universelle avec certificats TLS mutuels, partageant le même radar et la même interface qu'AirDrop (opt-in) |
 | **Relais inter-écosystèmes par règles** (avec diagramme) | Toute paire AirDrop ⇄ OPPO Share ⇄ LocalSend | — | Transforme votre PC Windows en passerelle locale sans configuration : règles unidirectionnelles ou bidirectionnelles par appareil ; seules les sources correspondantes sont acceptées et relayées automatiquement (Quick Share et Huawei Share pas encore inclus) |
 
-## Tout nouveau frontend natif Rust + GPUI (v3.3.4 stable)
+## Tout nouveau frontend natif Rust + GPUI (v3.4.0 stable)
 
 À partir de `v3.3.0`, nekodrop **abandonne l'ancien client C# WPF et le runtime .NET** au profit d'un frontend entièrement réécrit en **Rust + GPUI** :
 
@@ -75,7 +75,7 @@
 - **Matériaux Windows Fluent & panneau latéral unifié :** support natif de **Mica / Mica Alt / Acrylic** (respectant la transparence système et le contraste élevé), bascule instantanée Système / Sombre / Clair, réglage en direct du rayon des cartes et thèmes personnalisés. Accueil et Paramètres partagent une fenêtre extensible fluide avec vues Radar / Liste / Grille et mode « Finder ».
 - **Notifications Windows enrichies :** aperçus intégrés pour les photos, miniatures vidéo, titres et couvertures pour les liens Bilibili (`b23.tv`) et YouTube, avec actions directes (accepter, refuser, ouvrir, copier).
 
-> La version stable actuelle est **v3.3.4**. Installez-la par-dessus la précédente pour conserver vos réglages, comptes, historiques et extensions. L’ancien client WPF reste disponible ici : [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0).
+> La version stable actuelle est **v3.4.0**. Installez-la par-dessus la précédente pour conserver vos réglages, comptes, historiques et extensions. L’ancien client WPF reste disponible ici : [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0).
 
 ## Points forts
 

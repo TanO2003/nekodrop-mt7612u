@@ -1,8 +1,35 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.3.4`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.4.0`**（首个稳定基线为 `v0.1.22`）。
 > - **Preview（预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
+
+---
+
+## v3.4.0 (Stable / 稳定版)
+
+从 3.3.4 或 3.3.5–3.3.7 预览版直接覆盖安装，保留账号、设置、插件和传输记录。 / Install over 3.3.4 or the 3.3.5–3.3.7 previews to keep your accounts, settings, plugins and transfer history.
+
+### 互传 / Transfers
+
+- 小米互传：补回两种网络同步请求的应答。手机暂时停止广播时，电脑保留现有接收连接；数据通道未满 8 条也能开始接收。登录后缺少接收身份时自动补注册。 / Xiaomi Share now handles both sync prefixes, keeps the receiver alive across missed announcements, starts with fewer than eight lanes and retries missing receiver registration. (#550)
+- 小米互传：恢复 TCP 数据通道的低延迟设置，电脑发送时按手机请求协商，最多 32 条连接。 / Restore TCP_NODELAY on MiExpress lanes and support up to 32 connections when requested by the receiving phone. (#554)
+- AirDrop：传输中持续收到数据时，即使管理帧短暂中断，也会保留设备。大文件发送合并写入，接收复用解码器，传输期间减少主动查询。 / Keep active AirDrop peers across gaps in management frames, batch writes, reuse receive decoders and reduce probes during transfers. (#548)
+- 账号：新增可选的 Apple ID Plus 插件，安装后在 Apple ID 设置中开启。 / Apple ID Plus is an optional plugin. Enable it in Apple ID settings after installation. (#541)
+
+### 首页与设置 / Home & Settings
+
+- 雷达：设备出现或离开时，双环和圆心保持不动。单台设备显示在下方，多台设备的名称避开相邻图标。优化中心呼吸和收发进度动画。 / Keep the radar rings fixed, place a single peer below the hub, give labels more room and smooth the halo and transfer arcs.
+- 触控：支持轻点、拖动滑块和惯性滚动。修复自定义系统字体下悬停提示引起的闪退，可在「常规」选择界面字体。 / Tap controls, drag sliders and scroll with inertia. Fix tooltip crashes with custom system fonts and choose a font in General. (#542)
+- 多语言：修复切换语言后首页仍显示中文的问题，优化九种语言的布局和中文标点换行。 / Fix mixed-language controls on Home, adjust layouts for all nine languages and improve Chinese line breaks. (#553)
+- 插件：卸载后移除对应入口并停止收发服务。卸载「模仿 Finder」后恢复普通窗口和默认发送方式。 / Remove stale controls and stop services when plugins are uninstalled. Removing Finder restores the standard window and send behavior.
+- 更新与诊断：下载时猫咪图标的底色随进度上升。诊断报告和抓日志统一放在「关于与更新」，可查看最近收发阶段、字节数及小米接收超时环节。 / The cat tile fills as the update downloads. About & Updates groups log capture and diagnostics, including transfer stages, byte counts and Xiaomi receive timeouts.
+
+### 网卡 / Wi-Fi
+
+- 调整 MT7920 的队列和接收恢复、MT7921 / MT7922 的 QoS 数据帧，以及 AX211 Ma 的接收确认与并发调度。 / Tune MT7920 queueing and recovery, MT7921 / MT7922 QoS frames and AX211 Ma receive acknowledgments and concurrent scheduling. (#535, #536, #549)
+- 新增 RTL8922AE-VS（10EC:892B）和 RTL8821CU（0BDA:C820）的实验性按需模式。RTL8821CU 需禁用内置蓝牙，并使用支持 BLE 外设模式的外接蓝牙适配器。 / Add experimental on-demand support for RTL8922AE-VS and RTL8821CU. For RTL8821CU, disable the built-in Bluetooth function and use a separate adapter with BLE peripheral support. (#534, #525)
+- Intel AC 3165 可使用系统 Wi-Fi 驱动安装局域网互传，不接管网卡。 / Intel AC 3165 supports LAN-only installation using the Windows Wi-Fi driver. (#494)
 
 ---
 

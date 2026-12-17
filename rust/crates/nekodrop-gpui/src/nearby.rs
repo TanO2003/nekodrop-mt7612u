@@ -156,7 +156,7 @@ impl Ui {
             }
             if radar {
                 let (dx, dy) = track.map_or_else(|| node(i, n, r), |t| t.position(r, self.still));
-                let label_width=super::radar::caption_width(dx,w,n);
+                let label_width=super::radar::caption_width(dx,dy,w,n,r);
                 let (x, y) = (w / 2. + dx, super::radar::hub_y(h) + dy);
                 let t = if done && animated {
                     track.map_or(1., |p| p.completed.elapsed().as_secs_f32())
@@ -240,10 +240,12 @@ impl Ui {
                     let (left, bw) = offer_span(w, h, x, top, bh, wide);
                     // With a single sender, point sideways at the avatar instead
                     // of letting the tail float over an empty part of the orbit.
-                    let side = (n == 1 || (dx.abs()<1. && dy<0.)) && x + 39. + bw <= w - 5.;
+                    let bw = if n == 1 { bw.min((w - x - 46.).max(116.)) } else { bw };
+                    let side = n == 1 && x + 39. + bw <= w - 5.;
                     let left = if side { x + 39. } else { left + bw * (1. - k) * 0.5 };
                     let top = if side {
-                        (y - bh * k * 0.5).max(30.)
+                        // End above the sender's name, including long names.
+                        (y + 24. - bh * k).max(8.)
                     } else if below { top } else { top + bh * (1. - k) };
                     let (bw, bh) = (bw * k, bh * k);
                     let tip = x.clamp(left + 15., left + bw - 15.);

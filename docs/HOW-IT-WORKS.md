@@ -24,7 +24,7 @@ English · [简体中文](HOW-IT-WORKS.zh-CN.md) · [Back to README](readme/READ
 
 Further reading: [Architecture overview](ARCHITECTURE.md) · [Client and service](CLIENT.md) · [Low-level driver design notes](DESIGN.md) · [Throughput test method](TESTING.md).
 
-## Status (as of `v3.3.4` Stable / `v3.3.6` Preview)
+## Status (as of `v3.4.0` Stable)
 
 | Part | State |
 |---|---|

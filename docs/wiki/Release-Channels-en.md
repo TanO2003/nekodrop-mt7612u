@@ -6,7 +6,7 @@
 
 | Channel | What it is | Who it's for |
 |---|---|---|
-| **Stable** (marked Latest on GitHub) | Proven and locked release. Current Stable is **`v3.3.4`** — the first native Rust + GPUI Stable release (see [latest stable release](https://github.com/zheznanohana/nekodrop/releases/latest)) | People who just want it to work reliably |
+| **Stable** (marked Latest on GitHub) | Proven and locked release. Current Stable is **`v3.4.0`** (see [latest stable release](https://github.com/zheznanohana/nekodrop/releases/latest)) | People who just want it to work reliably |
 | **Preview** (marked Pre-release on GitHub) | Built as fixes and new features land (e.g. `v3.3.6`); brings the latest fixes and card support, occasionally with rough edges | People waiting on a specific fix, new Wi-Fi card support, or happy to help test |
 
 Many bug fixes and hardware additions land in Preview first. If an issue says a fix is in a Preview build, keep **Include preview releases** turned on to get it right away.

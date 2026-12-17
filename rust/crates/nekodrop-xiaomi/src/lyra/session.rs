@@ -62,6 +62,24 @@ fn sdk_control(key: &[u8; 32], frame: &[u8], kind: u8) -> Result<Option<Vec<u8>>
     )?;
     Ok(Some(clear[16..].to_vec()))
 }
+// Both network (4) and SDK (5) can carry a networking sync while the
+// phone is waiting for a media port. PR #372 accepts prefixes 0 and 1
+// on a request; only 0 can complete our own networking handshake.
+fn networking(clear: &[u8]) -> Result<Option<NetworkingEnvelope>> {
+    if !matches!(clear.first(), Some(0 | 1)) {
+        return Ok(None);
+    }
+    let env = match NetworkingEnvelope::decode(&clear[1..]) {
+        Ok(env) => env,
+        Err(_) if clear[0] == 1 => return Ok(None), // unrelated SDK payload
+        Err(err) => return Err(err.into()),
+    };
+    if (env.kind() == 1 && env.sync.is_some()) || (clear[0] == 0 && env.kind() == 2) {
+        return Ok(Some(env));
+    }
+    Ok(None)
+}
+
 fn user(data: Vec<u8>) -> Vec<u8> {
     msg!(UserInfo,platform:2,package_name:b"org.xconnect.lab".to_vec(),user_data:data,version:1)
         .encode_to_vec()
@@ -169,11 +187,10 @@ impl Session {
                 ensure(b.len() > offset, "short data frame")?;
                 if let Some(key) = &self.network.key {
                     if let Ok(clear) = open(key, &b[offset..]) {
-                        if clear.first() != Some(&0) {
+                        let Some(env) = networking(&clear)? else {
                             continue;
-                        }
-                        let env = NetworkingEnvelope::decode(&clear[1..])?;
-                        if let Some(sync) = env.sync {
+                        };
+                        if let (1, Some(sync)) = (env.kind(), env.sync.as_ref()) {
                             self.net_send(kind,b[0],msg!(NetworkingEnvelope,kind:2,reply:msg!(NetworkingReplyBody,status:0,version:sync.version(),device:self.device.clone()))).await?;
                         } else if want == 4 && env.kind() == 2 {
                             return Ok((4, env.reply.ok_or("no reply")?.encode_to_vec()));
@@ -377,6 +394,23 @@ impl Session {
         .map_err(|_| format!("the phone did not reach UDP port {port} on this PC (firewall?)"))?
     }
 }
+#[test]
+fn sync_prefix_is_not_a_successful_reply() -> Result<()> {
+    assert!(networking(&[1, 255])?.is_none());
+    let mut sync = vec![1];
+    msg!(NetworkingEnvelope,kind:1,sync:msg!(NetworkingSyncBody,version:19)).encode(&mut sync)?;
+    for prefix in [1, 0, 2] {
+        sync[0] = prefix;
+        assert_eq!(networking(&sync)?.is_some(), prefix < 2);
+    }
+    let mut reply = vec![1];
+    msg!(NetworkingEnvelope,kind:2,reply:msg!(NetworkingReplyBody,status:0)).encode(&mut reply)?;
+    assert!(networking(&reply)?.is_none());
+    reply[0] = 0;
+    assert_eq!(networking(&reply)?.unwrap().kind(), 2);
+    Ok(())
+}
+
 #[test]
 fn sdk_control_skips_unencrypted_frames() {
     let key = [7; 32];

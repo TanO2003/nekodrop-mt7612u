@@ -313,7 +313,15 @@ impl TransferTrace {
             Some("protocol.log") if protocol == "xiaomi-lyra" => {
                 let line = d["line"].as_str().unwrap_or_default();
                 if !line.starts_with("Lyra receiver ") { return; }
-                if line.contains("did not reach UDP port") { "rx-udp-timeout" } else { "rx-setup-error" }
+                if line.contains("did not reach UDP port") {
+                    "rx-udp-timeout"
+                } else if line.contains("did not ask for a media port") {
+                    "rx-port-timeout"
+                } else if line.contains("did not finish signing in") {
+                    "rx-auth-timeout"
+                } else {
+                    "rx-setup-error"
+                }
             }
             Some("protocol.event") => match d["event"].as_str() {
                 Some("asked") => "offered",
@@ -360,6 +368,15 @@ fn transfer_report_is_bounded_and_excludes_private_data() {
     }
     trace.record(&json!({"event":"protocol.log","protocol":"xiaomi-lyra","data":
         {"line":"Lyra receiver private: the phone did not reach UDP port 7777"}}));
+    for (message, stage) in [
+        ("the phone did not ask for a media port", "rx-port-timeout"),
+        ("the phone did not finish signing in", "rx-auth-timeout"),
+        ("other error", "rx-setup-error"),
+    ] {
+        trace.record(&json!({"event":"protocol.log","protocol":"xiaomi-lyra","data":
+            {"line":format!("Lyra receiver private: {message}")}}));
+        assert_eq!(trace.entries.back().unwrap().2, stage);
+    }
     assert_eq!(trace.entries.len(), 256);
     let report = trace.report();
     assert!(!report.contains("private"));

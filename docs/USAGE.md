@@ -59,7 +59,7 @@ From the **About & Updates** page you can:
 - click **Generate diagnostic report** or **Collect logs**, and jump to the website, GitHub Wiki, Issues, QQ group (`1137780084`), Telegram channel, License, and Credits.
 
 There are two release channels:
-- **Stable:** currently `v3.3.4` (first Rust + GPUI Stable release);
+- **Stable:** currently `v3.4.0`;
 - **Preview:** built as fixes and new features land (e.g. `v3.3.6`). Untick *Include preview releases* to stay on Stable only.
 
 ### Uninstall

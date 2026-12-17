@@ -3,12 +3,16 @@ use super::*;
 pub(super) fn disc(x: f32, y: f32, r: f32, c: u32) -> Div {
     at(x - r, y - r, r * 2., r * 2.).rounded_full().bg(rgb(c))
 }
-// The card, hub and guides belong to the viewport, never the peer list.
-// Keep 32 px above the orbit for the top avatar and 54 below for search text.
-pub(super) fn hub_y(h: f32) -> f32 { (h * 0.5 - 11.).max(0.) }
+// Keep the drawing and the two caption lines in one composition. The
+// lowest avatar replaces the search copy, without moving either guide.
+const TOP_INSET: f32 = 24.;
+const FOOTER: f32 = 74.;
+pub(super) fn hub_y(h: f32) -> f32 {
+    ((h + TOP_INSET - FOOTER) * 0.5).max(0.)
+}
 
 fn orbit(width: f32, h: f32) -> f32 {
-    (hub_y(h) - 32.).min(width * 0.5 - 42.).max(32.)
+    (hub_y(h) - TOP_INSET).min(width * 0.5 - 42.).max(32.)
 }
 
 // Split the space from the hub rim to the outer guide, not from its
@@ -19,7 +23,7 @@ fn guide_radii(outer: f32) -> [f32; 2] {
 
 // Reserve a common canvas even when the device list is temporarily empty.
 fn radar_height(viewport: f32) -> f32 {
-    (viewport - 54. - 12. - 60. - 8.).clamp(334., 344.)
+    (viewport - 54. - 12. - 60. - 8.).clamp(330., 334.)
 }
 
 #[::core::prelude::v1::test]
@@ -31,7 +35,9 @@ fn discovery_keeps_guides_and_center_still() {
             let outer = orbit(width, h);
             let [inner, _] = guide_radii(outer);
             assert_eq!(inner - 29., outer - inner);
-            assert!(cy - outer >= 32. && cy + outer <= h - 54.);
+            assert!(cy - outer >= TOP_INSET && cy + outer <= h - FOOTER);
+            assert!(h - 42. - (cy + outer) >= 30.);
+            assert_eq!(node(0, 1, outer), (0., outer));
             for n in 1..=8 {
                 for i in 0..n {
                     let (dx, dy) = node(i,n,outer);
@@ -42,7 +48,7 @@ fn discovery_keeps_guides_and_center_still() {
         }
     }
     let h = radar_height(650.) - 2.;
-    assert_eq!((hub_y(h), orbit(394., h)), (160., 128.));
+    assert_eq!((hub_y(h), orbit(394., h)), (141., 117.));
 }
 
 #[::core::prelude::v1::test]
@@ -65,11 +71,26 @@ impl Caption {
         (self.x-x).abs()<self.half && (self.y-y).abs()<10.5
     }
 }
-pub(super) fn caption_width(dx:f32,w:f32,n:usize)->f32 {
-    let side=dx.abs();
-    let mut half=(w*0.5-side-6.).min(69.);
-    if n>=4 && side>1. {half=half.min(side-4.);}
-    (2.*half).max(36.)
+// Use the same safe width for glyphs and the gap in the guide underneath.
+// In a crowded orbit the next avatar can sit beside the preceding label.
+pub(super) fn caption_width(dx: f32, dy: f32, w: f32, n: usize, r: f32) -> f32 {
+    let side = dx.abs();
+    let mut half = (w * 0.5 - side - 7.).min(69.);
+    if n >= 4 && side > 1. {
+        half = half.min(side - 4.);
+    }
+    if n >= 7 {
+        for j in 0..n {
+            let (x, y) = node(j, n, r);
+            // The two baselines are +38 and +56, with 9 px of text on either side.
+            let gap = (dy + 29. - y).max(y - dy - 65.).max(0.);
+            if y > dy + 1. && gap < 29. {
+                let clearance = (29. * 29. - gap * gap).sqrt();
+                half = half.min((x - dx).abs() - clearance);
+            }
+        }
+    }
+    (2. * half).max(36.)
 }
 fn guide(x:f32,y:f32,r:f32,thickness:f32,color:u32,labels:&[Caption])->Div {
     let blocked=labels.to_vec();
@@ -102,7 +123,7 @@ impl Ui {
             let id=nearby::field(p,"id");
             let (dx,dy)=self.tracks.get(id).map_or_else(||node(i,n,r),|t|t.position(r,self.still));
             let x=dx;
-            let limit=caption_width(x,width,n);
+            let limit=caption_width(x,dy,width,n,r);
             let mut reserve=|label:&str,size,weight,max:f32,y|{
                 if label.is_empty(){return;}
                 let half=pages::measure_text(cx,label,size,weight).min(max)*0.5+5.;
@@ -119,7 +140,7 @@ impl Ui {
 
 #[::core::prelude::v1::test]
 fn four_peer_bubbles_and_captions_have_clearance(){
-    for (height,bubble) in [(334.,70.),(334.,76.),(344.,76.)] {
+    for (height,bubble) in [(330.,70.),(330.,76.),(334.,76.)] {
         let h=height-2.;
         let dy=node(1,4,orbit(394.,h)).1;
         let top=hub_y(h)-dy;
@@ -128,7 +149,7 @@ fn four_peer_bubbles_and_captions_have_clearance(){
         assert!(top+55.+bubble+8.<bottom-29.);
         assert!(bottom-36.-bubble>top+66.+8.);
     }
-    let width=caption_width(46.,394.,8);
+    let width=caption_width(46.,-106.,394.,8,115.);
     assert!(width*0.5<=42.);
 }
 #[::core::prelude::v1::test]
@@ -138,7 +159,7 @@ fn transfer_labels_clear_hub(){
             let radius = orbit(width, h);
             for i in 0..4 {
                 let (dx,dy) = node(i,4,radius);
-                let half = caption_width(dx,width,4) / 2.;
+                let half = caption_width(dx,dy,width,4,radius) / 2.;
                 assert!((dx.hypot(dy) - radius).abs() < 0.001);
                 assert!(dx.abs()-half >= 4. && dx.abs()+half <= width/2.-5.9);
                 // Even the closest corner of the speed label clears the hub.
@@ -164,13 +185,40 @@ fn compact_lists_fit_whole_rows_and_keep_the_first_history_action_visible(){
     }
 }
 pub(super) fn node(i: usize, n: usize, r: f32) -> (f32, f32) {
-    let a = TAU * ((i as f32 + if n % 2 == 0 { 0.5 } else { 0. }) / n as f32 - 0.25);
-    let (dy,dx) = a.sin_cos();
-    // Pick a bearing, never stretch an axis. Leave room between the two
-    // rows for an offer, and under the lowest device for both captions.
-    let y = if n == 4 { 0.76 * dy.signum() } else { dy.min(0.80) };
-    let x = if dy == y { dx } else { dx.signum() * (1. - y*y).sqrt() };
+    // A lone device sits at six o'clock, its name and protocol in the
+    // space previously occupied by the search title and hint. Two flank
+    // the hub just below its equator. Odd groups keep a lower centre seat.
+    if n == 1 { return (0., r); }
+    if n == 2 { return (if i == 0 { 0.96*r } else { -0.96*r }, 0.28*r); }
+    let a = TAU * ((i as f32 + 0.5) / n as f32 - 0.25);
+    let (dy, dx) = a.sin_cos();
+    // Separate rows enough for the request bubble and the two captions.
+    let y = match n {
+        4 => 0.81 * dy.signum(),
+        8 => dy.signum() * if dy.abs() > 0.7 { 0.91 } else { 0.44 },
+        _ => dy,
+    };
+    let x = if y == dy { dx } else { dx.signum() * (1. - y*y).sqrt() };
     (r * x, r * y)
+}
+
+#[::core::prelude::v1::test]
+fn crowded_labels_clear_neighbouring_avatars() {
+    for n in 2..=8 {
+        for r in [115., 117., 155.] {
+            for i in 0..n {
+                let (dx,dy) = node(i,n,r);
+                let half = caption_width(dx,dy,394.,n,r) / 2.;
+                for j in 0..n {
+                    if i == j { continue; }
+                    let (x,y) = node(j,n,r);
+                    let gap_x = ((x-dx).abs()-half).max(0.);
+                    let gap_y = (dy+29.-y).max(y-dy-65.).max(0.);
+                    assert!(gap_x.hypot(gap_y) >= 28.9, "n={n}, i={i}, j={j}");
+                }
+            }
+        }
+    }
 }
 
 // One canvas: never independently round the two arcs and the central dot.

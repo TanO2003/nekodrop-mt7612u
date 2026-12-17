@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 const IDLE: Duration = Duration::from_secs(120);
 const LANES: u8 = 8;
+// Phones pick the outbound count; the receive offer is independently capped at eight.
+const MAX_SEND_LANES: u32 = 32;
 /// Chunks wait here when one lane is ahead of another: two of the largest per lane.
 const MAX_BUFFERED: usize = LANES as usize * 2 * MAX_CHUNK;
 pub struct Job {
@@ -75,7 +77,7 @@ impl Job {
         })
     }
     pub async fn send(&self, m: Media, paths: Vec<PathBuf>) -> Result<&'static str> {
-        self.send_on(m, paths, 16).await
+        self.send_on(m, paths, MAX_SEND_LANES).await
     }
     async fn send_on(&self, mut m: Media, paths: Vec<PathBuf>, limit: u32) -> Result<&'static str> {
         let h = m.recv(1).await?;
@@ -83,20 +85,22 @@ impl Job {
         let key = h.get(4)?;
         let count = h.num(5)?;
         ensure(
-            (1..=16).contains(&count) && port != 0 && key.len() == 16,
+            (1..=MAX_SEND_LANES).contains(&count) && port != 0 && key.len() == 16,
             "invalid MiExpress handshake",
         )?;
         let mut lanes = vec![];
         for _ in 0..count.min(limit) {
             let s = TcpSocket::new_v4()?;
             s.bind(SocketAddrV4::new(self.local, 0).into())?;
-            lanes.push(
-                timeout(
-                    Duration::from_secs(10),
-                    s.connect(SocketAddrV4::new(self.peer, port).into()),
-                )
-                .await??,
+            let lane = timeout(
+                Duration::from_secs(10),
+                s.connect(SocketAddrV4::new(self.peer, port).into()),
             )
+            .await??;
+            // Like the original MiExpress lanes, flush short packet tails
+            // without waiting for the next turn of the round-robin writer.
+            lane.set_nodelay(true)?;
+            lanes.push(lane);
         }
         let id = random_id() as i32;
         let mut request = msg!(FileSendRequestBody,request_id:id,device_name:self.name.clone(),job_id:Uuid::new_v4().to_string());
@@ -238,6 +242,10 @@ impl Job {
                 }
                 let tx = tx.clone();
                 readers.spawn(async move {
+                    if let Err(err) = s.set_nodelay(true) {
+                        let _ = tx.send(Err(err.into())).await;
+                        return;
+                    }
                     while let Some(c) = read_chunk(&mut s, &key).await.transpose() {
                         let stop = c.is_err();
                         if tx.send(c).await.is_err() || stop {

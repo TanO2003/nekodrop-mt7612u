@@ -6,7 +6,7 @@
 
 | 通道 | 是什么 | 适合谁 |
 |---|---|---|
-| **稳定版**（GitHub 标为 Latest） | 经过充分验证、锁定发布的版本。当前稳定版为 **`v3.3.4`**（首个原生 Rust + GPUI 正式版，见 [最新稳定版](https://github.com/zheznanohana/nekodrop/releases/latest)） | 只想稳定使用、不想折腾的人 |
+| **稳定版**（GitHub 标为 Latest） | 经过充分验证、锁定发布的版本。当前稳定版为 **`v3.4.0`**（见 [最新稳定版](https://github.com/zheznanohana/nekodrop/releases/latest)） | 只想稳定使用、不想折腾的人 |
 | **预览版**（GitHub 标为 Pre-release） | 修复和新特性合入后即构建发布（如 `v3.3.6`），包含最新修复与网卡适配，也可能引入未暴露的问题 | 等待某个 bug 修复、新网卡支持或愿意帮忙测试的人 |
 
 很多新修复与新网卡适配会先出现在预览版里。如果 issue 里写着“某个版本修好了”，而该版本还处于预览状态，开启「包括预览版」即可第一时间更新。
