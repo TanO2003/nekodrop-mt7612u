@@ -131,6 +131,20 @@ public sealed partial class App
     bool HasLookingPanel => _send is not null || _window is { IsVisible: true } || _finderWindow is { IsVisible: true } ||
                             _dragFloat is { IsLooking: true };
 
+    internal static bool ShouldSuppressTransferToast(bool isVisible, bool isActive, bool isMinimized) =>
+        isVisible && isActive && !isMinimized;
+
+    internal static bool ShouldSuppressTransferToast(bool anyTransferWindowActive) => anyTransferWindowActive;
+
+    static bool IsForegroundWindow(Window? w) =>
+        w is not null && ShouldSuppressTransferToast(w.IsVisible, w.IsActive, w.WindowState == WindowState.Minimized);
+
+    bool HasForegroundTransferWindow =>
+        IsForegroundWindow(_window) || IsForegroundWindow(_send) || IsForegroundWindow(_finderWindow);
+
+    /// <summary>The drag window stays on top but never takes the focus, so being visible is enough (#481).</summary>
+    bool ShowsSendResult(string deviceId) => HasForegroundTransferWindow || _dragFloat?.ShowsSendTo(deviceId) == true;
+
     /// <summary>Starts or stops global file-drag watching according to Settings.DragFloatWindow.</summary>
     public void ApplyDragFloat()
     {
@@ -389,6 +403,20 @@ public sealed partial class App
         panel.IsVisibleChanged += (_, _) => ReportPanelVisibility();
         panel.StateChanged += (_, _) => ReportPanelVisibility();
         panel.Closed += (_, _) => ReportPanelVisibility();
+        // Later: a window being restored is activated while it still counts as minimized.
+        panel.Activated += (_, _) => Dispatcher.BeginInvoke(() => WakeOnReturn(panel), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Back to a window that stayed open: an iPhone that slept meanwhile answers only a
+    /// new Bluetooth signal, so ask for one when no Apple device is listed. The engine
+    /// ignores this in the first 15 s of a search, within 15 s of the last signal and
+    /// during a transfer.
+    /// </summary>
+    void WakeOnReturn(Window panel)
+    {
+        if (!panel.IsVisible || panel.WindowState == WindowState.Minimized || HasActiveTransfer()) return;
+        if (Engine.Running && !Model.Devices.Any(d => d.Protocol == "airdrop" && !d.Stale)) LookForAirDrop(true);
     }
 
     void ReportPanelVisibility()

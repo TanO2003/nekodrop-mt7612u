@@ -50,7 +50,7 @@ Two common causes:
 
 ### The PC is slow to find the iPhone
 
-The PC wakes iPhones with a Bluetooth beacon. Make sure Bluetooth is on; if the beacon can't be sent, the diagnostic report says why.
+The PC wakes iPhones with a Bluetooth beacon. Make sure Bluetooth is on; if the beacon can't be sent, the diagnostic report says why. Versions v3.0.8–v3.1.0 also auto-retry the wake beacon after ~8 seconds (up to twice), wake again when you reopen or return to the send window within 90 seconds, and retry after 0.15 s if the iPhone drops a warmup connection ([#473](https://github.com/zheznanohana/nekodrop/issues/473)).
 
 ### The PC appears twice on the iPhone
 
@@ -130,7 +130,7 @@ Older versions had several causes of this, now fixed; update to the latest versi
 
 In Concurrent mode, a proxy tool picking its interface automatically may skip nekodrop's virtual adapter. 
 
-**Recommended: let nekodrop handle it.** Since v2.8.8, nekodrop turns on **Clash TUN switching** and shows a notification when it finds the TUN adapter of a Clash client (mihomo core). If you remove it in **Settings → Plugins**, it stays off until you add it there again. With it on, the proxy's outbound interface then follows nekodrop's connection. It works with FlClash, Clash Verge Rev (for service mode, use v2.7.3 or later) and mihomo. In FlClash, turn on the local external controller once, with the address `127.0.0.1`.
+**Recommended: let nekodrop handle it.** Since v2.8.8, nekodrop turns on **Clash TUN switching** and shows a notification when it finds the TUN adapter of a Clash client (mihomo core). If you remove it in **Settings → Plugins**, it stays off until you add it there again. With it on, the proxy's outbound interface then follows nekodrop's connection. It works with FlClash, Clash Verge Rev (for service mode, use v2.7.3 or later) and mihomo. In FlClash, turn on the local external controller once, with the address `127.0.0.1`. Leftover Clash Start-menu shortcuts from v2.5/v2.6 are cleaned up automatically when updating to or uninstalling v3.1.5+ ([#481](https://github.com/zheznanohana/nekodrop/issues/481)).
 
 **By hand**: turn TUN off and run in PowerShell:
 
@@ -156,7 +156,7 @@ The idle time is 90 seconds by default, counted from when AirDrop is ready. To g
 
 ### Windows doesn't reconnect to Wi-Fi after getting the card back
 
-Fixed in v2.7.11 ([#334](https://github.com/zheznanohana/nekodrop/issues/334)); please update.
+Fixed in v2.7.11 ([#334](https://github.com/zheznanohana/nekodrop/issues/334)), and since v3.0.8 Windows reconnects to the exact Wi-Fi it was on before (including campus / enterprise 802.1X networks, [#473](https://github.com/zheznanohana/nekodrop/issues/473)); please update.
 
 ---
 
@@ -170,9 +170,9 @@ This PC has no Wi-Fi card nekodrop supports. The installer lists the cards it fo
 
 You need Windows 10 2004 (build 19041) or later ([#154](https://github.com/zheznanohana/nekodrop/issues/154)).
 
-### I can't find Android sharing, themes, the floating window or the list view
+### I can't find OPPO Share, themes, the floating window or the list view
 
-A new install turns on only AirDrop and the radar view; add the rest in **Settings → Plugins**. For Android Share, LocalSend and other protocols, also turn on the switch in **Settings → Sharing & relay**. See [Plugins, store and themes](Plugins-Store-and-Themes-en).
+A new install turns on only AirDrop and the radar view; add the rest in **Settings → Plugins**. For OPPO Share, LocalSend and other protocols, also turn on the switch in **Settings → Sharing & relay**. See [Plugins, store and themes](Plugins-Store-and-Themes-en).
 
 ### Updates download slowly
 
@@ -180,7 +180,7 @@ Choose a mirror in **Settings → About & updates → Update download source**; 
 
 ### An MT7921 / MT7922 vanished from the PC, and restarting doesn't help
 
-The card may be stuck, and an ordinary restart doesn't cut its power. **Shut down, unplug the PC (or switch off a desktop's power supply), wait a minute, then start it again** ([#338](https://github.com/zheznanohana/nekodrop/issues/338)).
+Since v3.1.1, nekodrop resets MT7921 / MT7922 before returning the card to Windows, fixing sleep-wake Code 10 errors ([#474](https://github.com/zheznanohana/nekodrop/issues/474)); update first. If the card still gets stuck, an ordinary restart doesn't cut its power — **shut down, unplug the PC (or switch off a desktop's power supply), wait a minute, then start it again** ([#338](https://github.com/zheznanohana/nekodrop/issues/338)).
 
 ### The log shows `WinError 10013` and receiving fails
 

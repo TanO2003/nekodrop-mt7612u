@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         A.Model.History.CollectionChanged += OnHistory;
         A.Model.PropertyChanged += OnModel;
         A.QuickModes.Changed += RefreshQuickMode;
+        A.PluginUiChanged += RefreshPluginBars;
         Drop += OnDrop;
         PreviewDragEnter += (_, _) => _dragAt = DateTime.UtcNow;
         PreviewDragOver += (_, _) => _dragAt = DateTime.UtcNow;
@@ -47,6 +48,7 @@ public partial class MainWindow : Window
             A.Model.History.CollectionChanged -= OnHistory;
             A.Model.PropertyChanged -= OnModel;
             A.QuickModes.Changed -= RefreshQuickMode;
+            A.PluginUiChanged -= RefreshPluginBars;
             Application.Current.Deactivated -= OnAppDeactivated;
             if (!Releasing) A.WindowClosed();
         };
@@ -54,8 +56,75 @@ public partial class MainWindow : Window
         OnFiles(null, null);
         OnHistory(null, null);
         ShowState();
+        RefreshPluginBars();
         RefreshThemeVisuals();
         RefreshPaste();
+    }
+
+    /// <summary>Renders each plugin's interactive status/action bar (permission "ui-bar").</summary>
+    void RefreshPluginBars()
+    {
+        PluginBarsHost.Children.Clear();
+        var bars = A.PluginBars;
+        PluginBarsHost.Visibility = bars.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (plugin, bar) in bars)
+        {
+            var row = new DockPanel();
+            if (bar.Actions.Count > 0)
+            {
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                for (int i = 0; i < bar.Actions.Count; i++)
+                {
+                    var action = bar.Actions[i];
+                    var btn = new Button
+                    {
+                        Content = action.Label,
+                        IsEnabled = action.Enabled,
+                        Padding = new Thickness(9, 4, 9, 4),
+                        FontSize = 11,
+                        Margin = new Thickness(i == 0 ? 0 : 6, 0, 0, 0),
+                    };
+                    btn.SetResourceReference(StyleProperty, action.Primary ? "WinPrimary" : "WinButton");
+                    btn.Click += (_, _) => A.SendPluginUiAction(plugin, "bar", action.Id);
+                    buttons.Children.Add(btn);
+                }
+                DockPanel.SetDock(buttons, Dock.Right);
+                row.Children.Add(buttons);
+            }
+
+            var dot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0),
+            };
+            dot.SetResourceReference(Shape.FillProperty, bar.Tone switch
+            {
+                "ok" => "Success",
+                "warn" => "Warn",
+                "error" => "Error",
+                _ => "Text3",
+            });
+            DockPanel.SetDock(dot, Dock.Left);
+            row.Children.Add(dot);
+
+            var label = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            label.Inlines.Add(new System.Windows.Documents.Run(plugin.Manifest.DisplayName) { FontWeight = FontWeights.SemiBold });
+            if (bar.Text.Length > 0)
+            {
+                var sep = new System.Windows.Documents.Run(" · ");
+                sep.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Text3");
+                var body = new System.Windows.Documents.Run(bar.Text);
+                body.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Text2");
+                label.Inlines.Add(sep);
+                label.Inlines.Add(body);
+                label.ToolTip = plugin.Manifest.DisplayName + " — " + bar.Text;
+            }
+            row.Children.Add(label);
+
+            var strip = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 7, 16, 7), Child = row };
+            strip.SetResourceReference(Border.BackgroundProperty, "Card");
+            strip.SetResourceReference(Border.BorderBrushProperty, "Frame");
+            PluginBarsHost.Children.Add(strip);
+        }
     }
 
     public void RefreshThemeVisuals()
@@ -457,6 +526,7 @@ public partial class MainWindow : Window
         A.Settings.SaveFolder = dlg.FolderName;
         A.Settings.Save();
         A.Engine.Apply(A.Settings);
+        A.Protocols.Apply(A.Settings);
         FolderChanged();
     }
 

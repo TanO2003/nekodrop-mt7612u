@@ -12,7 +12,7 @@ It's a good idea to make a Windows restore point first: search the Start menu fo
 
 ## Steps
 
-1. Open the [Releases page](https://github.com/zheznanohana/nekodrop/releases/latest) and download `nekodrop-<version>-setup.exe`.
+1. Open the [Releases page](https://github.com/zheznanohana/nekodrop/releases/latest) or the official website [nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/en/) (the only official download sources) and download `nekodrop-<version>-setup.exe`.
 2. Run it. If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway**.
    - The installer is signed by SignPath Foundation, but with a test certificate for now, so the warning still appears. Every binary is built from the open-source repository.
 3. Click through the wizard. It needs administrator rights.
@@ -25,7 +25,7 @@ Knowing this makes later behaviour easier to understand:
 - Copies the program to `C:\Program Files\nekodrop`.
 - **On your own PC**, creates a code-signing certificate, uses it to sign and trust the tiny "register proxy" driver, then **deletes the private key straight away**. That certificate can never sign anything else. This is why you don't need to turn off Secure Boot or enable Windows test mode.
 - Creates a virtual network adapter named **nekodrop** (TAP-Windows, signed by OpenVPN). In Concurrent mode Windows reaches the internet through it, and treats it as a wired adapter.
-- Adds inbound firewall rules: the AirDrop ones allow link-local addresses only (TCP 8771-8779, 18771-18779, 28771-28779 and UDP 5353 for mDNS); the Android Share, Xiaomi Share, LocalSend, Quick Share and Huawei Share ones allow the local subnet only. It also removes old Block rules that stop nekodrop ([#277](https://github.com/zheznanohana/nekodrop/issues/277)).
+- Adds inbound firewall rules: the AirDrop ones allow link-local addresses only (TCP 8771-8779, 18771-18779, 28771-28779 and UDP 5353 for mDNS); the OPPO Share, Xiaomi Share, LocalSend, Quick Share and Huawei Share ones allow the local subnet only. It also removes old Block rules that stop nekodrop ([#277](https://github.com/zheznanohana/nekodrop/issues/277)).
 - Installs and starts the background service **NekoDropService**, which starts with Windows.
 - Adds three Start menu shortcuts (together in one **nekodrop** folder since v2.7.8): **nekodrop**, **nekodrop - restore Windows Wi-Fi** (one-click rollback) and **nekodrop - diagnostic report**.
 
@@ -37,7 +37,7 @@ The default mode is **Wi-Fi and AirDrop together (recommended)**. On cards that 
 - From then on **the Windows taskbar Wi-Fi icon disappears**. That's expected. To change networks, use **Wi-Fi…** in nekodrop's tray menu.
 - Your connection drops for a few seconds during the switch.
 
-If your card [supports On demand only](Supported-Cards-en) (BE200, MT7921, MT7927 and all Realtek cards), or the current network is a type Concurrent mode can't join (enterprise, WEP/TKIP, …), nekodrop runs **Take the card when sharing** instead, and Windows' Wi-Fi keeps working.
+If your card [supports On demand only](Supported-Cards-en) (BE200, MT7921, MT7927 and all Realtek cards), or the current network is a type Concurrent mode can't join (enterprise, WEP/TKIP, unreadable key, …), nekodrop runs **Take the card when sharing** instead, and Windows' Wi-Fi keeps working.
 
 Not sure which mode you want? See [Modes](Modes-Concurrent-vs-On-Demand-en).
 

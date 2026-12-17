@@ -174,6 +174,9 @@ public partial class DragFloatWindow : Window
     /// <summary>True while showing the staged multi-device dispatch view.</summary>
     public bool IsStagedVisible => IsVisible && _stage == FloatStage.Staged;
 
+    /// <summary>True while the staged view lists this device, with the state of its send.</summary>
+    public bool ShowsSendTo(string deviceId) => IsStagedVisible && _targets.Any(t => t.Id == deviceId);
+
     public DragFloatWindow()
     {
         InitializeComponent();
@@ -870,7 +873,7 @@ public partial class DragFloatWindow : Window
         }
         if (_defaultAuto.Disabled.Count > 0)
         {
-            var reasons = string.Join("；", _defaultAuto.Disabled.Select(t => DefaultDevices.ProtocolBlockedReason(t, A.Settings)));
+            var reasons = string.Join("；", _defaultAuto.Disabled.Select(t => _defaultAuto.BlockedReason(t, A.Settings)));
             DefaultAutoBanner.SetResourceReference(Border.BackgroundProperty, "WarnBg");
             DefaultAutoBanner.SetResourceReference(Border.BorderBrushProperty, "BorderStrong");
             DefaultAutoIcon.Text = "\uE7BA";

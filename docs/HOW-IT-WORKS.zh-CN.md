@@ -68,8 +68,9 @@ AWDL 守护进程、AirDrop 引擎和 Apple ID 登录都是从上游源码编译
 |---|---|
 | `iwxradio/` | 用户态 Intel 驱动（C++）：固件、AWDL 监听/注入、站点模式、WPA2、UMAC 扫描 |
 | `driver/regproxy/` | UMDF 寄存器代理驱动 |
-| `app/service/` | NekoDropService（C#）：网卡接管、radio 监管、Wi-Fi 管理 |
-| `app/client/` | 托盘程序（C# WPF）：界面、通知、运行 AirDrop 引擎 |
+| `rust/crates/nekodrop-service/` | NekoDropService（Rust）：网卡接管、radio 监管、Wi-Fi 管理 |
+| `rust/crates/nekodrop-gpui/` | 桌面客户端（Rust + GPUI，3.3.0 起）：界面、托盘、通知 |
+| `app/service/`、`app/client/` | 旧版 C# 服务和 WPF 客户端，仅作保留，3.3.0 起不再随安装包发布；翻译和内置主题仍由 Rust 客户端使用 |
 | `app/shellext/` | Windows 11 右键菜单 |
 | `installer/` | Inno Setup 脚本、安装/卸载脚本、TAP 配置 |
 | `kdriver/` | 已搁置的内核 WiFiCx 驱动（实验性，不随安装包发布） |

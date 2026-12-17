@@ -68,8 +68,9 @@ The AWDL daemon, the AirDrop engine and the Apple ID sign-in are built from upst
 |---|---|
 | `iwxradio/` | User-mode Intel driver (C++): firmware, AWDL monitor/inject, station, WPA2, UMAC scan |
 | `driver/regproxy/` | UMDF register-proxy driver |
-| `app/service/` | NekoDropService (C#): card ownership, radio supervision, Wi-Fi manager |
-| `app/client/` | Tray app (C# WPF): UI, notifications, AirDrop engine host |
+| `rust/crates/nekodrop-service/` | NekoDropService (Rust): card ownership, radio supervision, Wi-Fi manager |
+| `rust/crates/nekodrop-gpui/` | Desktop client (Rust + GPUI, since 3.3.0): UI, tray, notifications |
+| `app/service/`, `app/client/` | The old C# service and WPF client, kept for reference and not shipped since 3.3.0; the Rust client still uses the translations and built-in themes |
 | `app/shellext/` | Windows 11 context-menu handler |
 | `installer/` | Inno Setup script, install/uninstall scripts, TAP setup |
 | `kdriver/` | Shelved kernel WiFiCx driver (experimental, not shipped) |

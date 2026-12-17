@@ -20,7 +20,8 @@ public sealed partial class App
         var needsMtaRelay = _relayTo.Values.Any(r => r.Protocol == RelayEnd.Mta);
         Protocols.SetRadioYield(RelayEnd.Mta, _airDropActive.Count > 0 && !needsMtaRelay);
         Protocols.SetRadioYield(QuickShareEngine.Protocol, _airDropActive.Count > 0);
-        foreach (var module in Plugins.Engines.Where(e => e.Manifest.Has(PluginPermissions.Bluetooth)))
+        foreach (var module in Plugins.Engines.Where(e =>
+                     e.Manifest.Has(PluginPermissions.Bluetooth) || e.Manifest.HasCapability(PluginCapabilities.RadioYield)))
             Protocols.SetRadioYield(module.Protocol, _airDropActive.Count > 0);
     }
 
@@ -103,6 +104,29 @@ public sealed partial class App
         var menu = new System.Windows.Controls.ContextMenu();
         if (Resources["WinContextMenu"] is Style menuStyle) menu.Style = menuStyle;
         menu.Items.Add(item);
+        if (Plugins.ForPeer(d.Id) is { } plugin)
+        {
+            var extras = PluginPeerMenu(plugin);
+            if (extras.Count > 0)
+            {
+                menu.Items.Add(new System.Windows.Controls.Separator());
+                foreach (var entry in extras)
+                {
+                    var mi = new System.Windows.Controls.MenuItem
+                    {
+                        Header = entry.Label,
+                        IsCheckable = entry.Checked,
+                        IsChecked = entry.Checked,
+                        IsEnabled = entry.Enabled,
+                    };
+                    if (Resources["WinMenuItem"] is Style extraStyle) mi.Style = extraStyle;
+                    var actionId = entry.Id;
+                    var peerId = d.Id;
+                    mi.Click += (_, _) => SendPluginUiAction(plugin, "peer", actionId, peerId);
+                    menu.Items.Add(mi);
+                }
+            }
+        }
         return menu;
     }
 

@@ -25,6 +25,19 @@ internal static class ShellSelfTest
 
     static async Task RunAsync()
     {
+        foreach (var setting in Enum.GetValues<Windows.UI.Notifications.NotificationSetting>())
+            Check(Shell.Blocked(setting) is null == (setting == Windows.UI.Notifications.NotificationSetting.Enabled),
+                  $"notification setting {setting}");
+        Check(App.ShouldSuppressTransferToast(true), "active transfer window suppresses transfer toast");
+        Check(!App.ShouldSuppressTransferToast(false), "no active transfer window allows transfer toast");
+        Check(App.ShouldSuppressTransferToast(isVisible: true, isActive: true, isMinimized: false),
+              "visible active non-minimized window suppresses transfer toast");
+        Check(!App.ShouldSuppressTransferToast(isVisible: false, isActive: true, isMinimized: false),
+              "hidden window must not suppress transfer toast");
+        Check(!App.ShouldSuppressTransferToast(isVisible: true, isActive: false, isMinimized: false),
+              "inactive background window must not suppress transfer toast");
+        Check(!App.ShouldSuppressTransferToast(isVisible: true, isActive: true, isMinimized: true),
+              "minimized window must not suppress transfer toast");
         await CheckFreshInstallRegistersSparseAndClearsClassic();
         await CheckUpToDateMatchingDirSkipsAddAndClearsClassic();
         await CheckOlderSparseVersionUpgradesAndClearsClassic();

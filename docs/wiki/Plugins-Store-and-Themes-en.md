@@ -17,7 +17,7 @@ Built-in modules come with the installer, so there's nothing extra to download.
 
 | Module | What it does | After adding it |
 |---|---|---|
-| Mutual Transmission Alliance | Share with OPPO, OnePlus, realme and other Android phones | Turn on **Enable Android Share** in Settings → Sharing & relay |
+| OPPO Share | Share with OPPO, OnePlus and realme phones | Turn on **Enable OPPO Share** in Settings → Sharing & relay |
 | Xiaomi Share | Share with Xiaomi and Redmi phones | Turn on its switch, and sign in to your Xiaomi account in Settings → Accounts |
 | Quick Share | Share with Android phones that have Quick Share | Turn on its switch |
 | Huawei Share | Share with Huawei and HarmonyOS devices | Turn on its switch |
@@ -53,7 +53,7 @@ Since v2.8.2:
 
 ### What third-party modules can do
 
-Third-party modules run in a Windows sandbox (AppContainer) and can use only the permissions they ask for. Before installing, nekodrop lists those permissions and any ports to open. Examples are using the local network or the internet, sending or receiving files, showing notifications or pop-up windows, opening web addresses, reading or writing clipboard text, using Bluetooth, switching Wi-Fi and connecting to other programs on the PC. After installing, you can turn off most permissions one by one in **Settings → Plugins**.
+Third-party modules run in a Windows sandbox (AppContainer) and can use only the permissions they ask for. Before installing, nekodrop lists those permissions and any ports to open. Examples are using the local network or the internet, sending or receiving files, receiving web links, showing notifications or pop-up windows, opening web addresses, reading or writing clipboard text, using Bluetooth, switching Wi-Fi, connecting to other programs on the PC, and (for api 3 modules) reading service state and network changes. After installing, you can turn off optional permissions one by one in **Settings → Plugins**.
 
 Anything a module didn't ask for is blocked. It can't read your files freely either: only its own folder, the save folder if it receives files, and folders you pick for it. Passwords and other secrets in a module's settings are encrypted by Windows.
 
@@ -72,5 +72,6 @@ Click **Remove theme** to get rid of one. Themes are kept in `%LocalAppData%\nek
 ## Making your own
 
 - Modules: the [module guide](https://github.com/zheznanohana/nekodrop/blob/main/docs/MODULE-GUIDE.md) starts from a sample; the full reference is [PLUGINS.md](https://github.com/zheznanohana/nekodrop/blob/main/docs/PLUGINS.md).
+- **Store module requirements (since v3.0.8)**: the official store accepts manifest `"api": 2` or `"api": 3` (`api 3` requires `"minNekodrop": "3.0.0"` or later and adds `integration` kind, `capabilities`, and `service-state` / `send-urls` / `network-events`). nekodrop no longer ships a Python runtime, so a module's entrypoint **must be a standalone `.exe` binary**; older Python-script modules do not load, are no longer accepted by the store, and the Store page notes this ([#460](https://github.com/zheznanohana/nekodrop/issues/460)).
 - Themes: [THEMES.md](https://github.com/zheznanohana/nekodrop/blob/main/docs/THEMES.md).
-- Submitting a module: click **Submit to the store…** in Settings → Store. It opens a submission page on GitHub, and the module is listed once the maintainer has reviewed it.
+- Submitting to the store: click **Submit to the store…** in Settings → Store to open the GitHub submission form, or send a PR to [nekodrop-store](https://github.com/zheznanohana/nekodrop-store) (for compiled `.exe` modules, `mappings/<id>.json` pointing to a GitHub Release asset is recommended; include a link to the source code for review). The module is listed once the maintainer has reviewed it.

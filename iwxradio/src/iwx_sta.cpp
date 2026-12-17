@@ -440,6 +440,8 @@ bool IwxDevice::sta_associated(uint16_t aid, uint8_t dtim_period) {
     if (!nic_lock()) return false;
     int err = 0;
     if (_sta.width > 20) {
+      _log("station: widening channel " + std::to_string(_sta.channel) + " to " +
+           std::to_string(_sta.width) + " MHz for the associated AP");
       err = phy_cmd(kStaPhy, _sta.channel, _sta.width, IWX_FW_CTXT_ACTION_MODIFY);
       if (err) {
         _log("station: MLD wide PHY refused (" + std::to_string(err) + "), staying at 20 MHz");
@@ -458,11 +460,10 @@ bool IwxDevice::sta_associated(uint16_t aid, uint8_t dtim_period) {
       if (!err && late_listener()) _sta_assoc = true;
     }
     if (!err) err = mld_sta_cfg_ap(true);
-    if (!err && ax203_card()) {
-      /* AX203 only (PR #95, measured there): power save for the station: the firmware dozes between the access
-       * point's beacons instead of dwelling on its channel, which otherwise
-       * cuts AWDL A-MPDU bursts (Concurrent mode: iPhone uploads stalled at
-       * a few KB/s while the station was associated). */
+    if (!err && (ax203_card() || late_listener())) {
+      /* AX203 / BE200 / BE201: power save for the station: the firmware dozes
+       * between the access point's beacons instead of dwelling on its channel,
+       * which otherwise cuts AWDL bursts in Concurrent mode. */
       iwx_mac_power_cmd pm{};
       pm.id_and_color = htole32(IWX_FW_CMD_ID_AND_COLOR(kStaMac, 0));
       pm.flags = htole16(IWX_POWER_FLAGS_POWER_SAVE_ENA_MSK |
@@ -573,9 +574,54 @@ bool IwxDevice::sta_pause(bool pause) {
   if (pause == _sta_paused) return true;
   if (!use_mld() || !_sta_assoc || !_sta_link_added || _fw_error) return false;
   if (!nic_lock()) return false;
-  if (!pause && late_listener() && !listener_suspend("station resume")) {
+  if (late_listener()) {
+    /* FM radio (BE200/BE201): cycling LINK_CONFIG triggers the firmware rejoin
+     * crash (docs/BE200.md). Instead, mute host TX and tighten MAC Power Save
+     * timeouts to 0 during active AWDL transfers, then restore on resume. */
+    int err = 0;
+    if (pause) {
+      /* Do NOT call IWX_TXPATH_FLUSH here: LINK_CONFIG stays active on FM
+       * radios, and flushing a busy MLD station queue leaks _staq.queued slots
+       * until the 256-slot ring fills (queued 254 -> network deadlock). */
+      iwx_mac_power_cmd pm{};
+      pm.id_and_color = htole32(IWX_FW_CMD_ID_AND_COLOR(kStaMac, 0));
+      const bool try_skip = !_sta_skip_dtim_unsupported;
+      pm.flags = htole16(IWX_POWER_FLAGS_POWER_SAVE_ENA_MSK |
+                         IWX_POWER_FLAGS_POWER_MANAGEMENT_ENA_MSK |
+                         (try_skip ? IWX_POWER_FLAGS_SKIP_OVER_DTIM_MSK : 0u));
+      pm.keep_alive_seconds = htole16(25);
+      pm.rx_data_timeout = 0;
+      pm.tx_data_timeout = 0;
+      pm.skip_dtim_periods = try_skip ? 15 : 0;
+      err = send_cmd(IWX_MAC_PM_POWER_TABLE, &pm, sizeof(pm), false, nullptr);
+      if (err && try_skip) {
+        pm.skip_dtim_periods = 4;
+        err = send_cmd(IWX_MAC_PM_POWER_TABLE, &pm, sizeof(pm), false, nullptr);
+      }
+      if (err && try_skip) {
+        _sta_skip_dtim_unsupported = true;
+        _log("station: PM yield skip-DTIM refused (" + std::to_string(err) + "), using standard PM");
+        pm.flags = htole16(IWX_POWER_FLAGS_POWER_SAVE_ENA_MSK |
+                           IWX_POWER_FLAGS_POWER_MANAGEMENT_ENA_MSK);
+        pm.skip_dtim_periods = 0;
+        err = send_cmd(IWX_MAC_PM_POWER_TABLE, &pm, sizeof(pm), false, nullptr);
+      }
+      if (!err) _sta_paused = true;
+    } else {
+      iwx_mac_power_cmd pm{};
+      pm.id_and_color = htole32(IWX_FW_CMD_ID_AND_COLOR(kStaMac, 0));
+      pm.flags = htole16(IWX_POWER_FLAGS_POWER_SAVE_ENA_MSK |
+                         IWX_POWER_FLAGS_POWER_MANAGEMENT_ENA_MSK);
+      pm.keep_alive_seconds = htole16(25);
+      pm.rx_data_timeout = htole32(50000);
+      pm.tx_data_timeout = htole32(50000);
+      err = send_cmd(IWX_MAC_PM_POWER_TABLE, &pm, sizeof(pm), false, nullptr);
+      _sta_paused = false;
+    }
     nic_unlock();
-    return false;
+    if (err)
+      _log(std::string("station: PM ") + (pause ? "yield" : "resume") + " refused (" + std::to_string(err) + ")");
+    return !err;
   }
   int err = 0;
   if (pause) {
@@ -801,8 +847,13 @@ bool IwxDevice::sta_remove_rx_ba(unsigned tid) {
   const bool ok = !err && (status & IWX_ADD_STA_STATUS_MASK) == IWX_ADD_STA_SUCCESS;
   /* Only forgotten once the firmware confirms (Codex review #23); a failed
    * removal is logged, and a following add still replaces the session. */
-  if (ok) _sta_ba_tids &= static_cast<uint8_t>(~(1u << tid));
-  else _log("station: removing Block Ack on TID " + std::to_string(tid) + " failed");
+  if (ok) {
+    _reorder.close(_sta_baid[tid]);
+    _sta_ba_tids &= static_cast<uint8_t>(~(1u << tid));
+    _sta_baid[tid] = 0xff;
+  } else {
+    _log("station: removing Block Ack on TID " + std::to_string(tid) + " failed");
+  }
   return ok;
 }
 
@@ -855,8 +906,27 @@ bool IwxDevice::sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) {
   if (!nic_lock()) return false;
   const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
   nic_unlock();
-  if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS) return false;
+  if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS ||
+      !(status & IWX_ADD_STA_BAID_VALID_MASK))
+    return false;
+  const unsigned baid = (status & IWX_ADD_STA_BAID_MASK) >> IWX_ADD_STA_BAID_SHIFT;
+  if (baid >= 0x7fu || baid >= RxReorder::kMaxBaid) {
+    iwx_add_sta_cmd rm{};
+    rm.sta_id = IWX_STATION_ID;
+    rm.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(kStaMac, 0));
+    rm.add_modify = IWX_STA_MODE_MODIFY;
+    rm.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
+    rm.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
+    uint32_t rm_status = IWX_ADD_STA_SUCCESS;
+    if (nic_lock()) {
+      send_cmd_status(IWX_ADD_STA, &rm, sizeof(rm), &rm_status);
+      nic_unlock();
+    }
+    return false;
+  }
   _sta_ba_tids |= static_cast<uint8_t>(1u << tid);
+  _sta_baid[tid] = static_cast<uint8_t>(baid);
+  _reorder.open(baid, ssn, window);
   return true;
 }
 
@@ -1052,7 +1122,7 @@ void IwxDevice::sta_leave() {
         if (const int e = disable_queue(IWX_STATION_ID, 0))
           _log("station: MLD could not disable TX agg queue (" + std::to_string(e) + ")");
       }
-      if (_sta_sta_added && !_fw_error && ax203_card()) {
+      if (_sta_sta_added && !_fw_error && (ax203_card() || late_listener())) {
         /* Back to continuous awake before the station goes. */
         iwx_device_power_cmd pw{};
         pw.flags = 0;
@@ -1165,6 +1235,9 @@ void IwxDevice::sta_leave() {
       }
       if (e) _log("station: could not flush before removing it (" + std::to_string(e) + ")");
     }
+    for (unsigned tid = 0; tid < 8; tid++) {
+      if ((_sta_ba_tids >> tid) & 1) _reorder.close(_sta_baid[tid]);
+    }
     if (_sta_sta_added && !_fw_error) {
       iwx_rm_sta_cmd rm{};
       rm.sta_id = IWX_STATION_ID;
@@ -1202,8 +1275,17 @@ void IwxDevice::sta_leave() {
   _same_chan_probe = false;
   _sta_queue_enabled = _sta_agg_queue_enabled = _sta_agg_active = _sta_assoc = _sta_tlc = _sta_session_prot = _sta_mfp = false;
   _sta_ba_tids = 0;
+  std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
   _staq.queued = 0;
   _sta_aggq.queued = 0;
+}
+
+bool IwxDevice::sta_fw_ba() const {
+  // Discrete AX210 (Ty): TLC owns ADDBA. The 128-entry DMA fallback
+  // accepted the exchange on air but never produced a TX BA notification.
+  return _sta_tlc && gen3() && !use_mld() &&
+         cards::ty_tx_ba_offload(_hw_rev, _sta_aggq.count, _fw.has_capa(IWX_UCODE_TLV_CAPA_TLC_OFFLOAD),
+                                 cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD));
 }
 
 bool IwxDevice::sta_tx_agg_setup() {
@@ -1265,7 +1347,7 @@ bool IwxDevice::sta_tx_agg_flush() {
 }
 
 int IwxDevice::sta_transmit_agg(const uint8_t *frame, size_t len, bool encrypt, bool kick) {
-  if (!_sta_agg_queue_enabled || !_sta_agg_active || _fw_error) return -1;
+  if (!sta_tx_agg_ready() || _fw_error) return -1;
   TxRate rate;
   if (_sta_tlc) {
     rate.kind = TxRate::Auto;
@@ -1282,7 +1364,7 @@ int IwxDevice::sta_transmit_agg(const uint8_t *frame, size_t len, bool encrypt, 
 }
 
 void IwxDevice::sta_kick_tx_agg() {
-  if (!_sta_agg_queue_enabled || !_sta_agg_active || _fw_error) return;
+  if (!sta_tx_agg_ready() || _fw_error) return;
   plat_fence();
   wr(IWX_HBUS_TARG_WRPTR, (_sta_aggq.qid << 16) | _sta_aggq.cur);
 }

@@ -21,6 +21,8 @@ public abstract class Observable : INotifyPropertyChanged
 public sealed class Device : Observable
 {
     public required string Id { get; init; }
+    // Only for dispatch. Keep the roster, progress and history keyed by Id.
+    internal string? AirDropTargetId { get; set; }
     string _name = "", _model = "", _status = L.T("dev.ready"), _protocol = "airdrop", _address = "";
     double _progress;
     bool _busy;
@@ -31,9 +33,17 @@ public sealed class Device : Observable
     public string Address { get => _address; set => Set(ref _address, value); }
     public string Name { get => _name; set { Set(ref _name, value); Raise(nameof(Glyph)); Raise(nameof(DeviceKind)); Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); } }
     public string Model { get => _model; set { Set(ref _model, value); Raise(nameof(Glyph)); Raise(nameof(DeviceKind)); Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); } }
-    public string Protocol { get => _protocol; set { Set(ref _protocol, value); Raise(nameof(IsMta)); } }
-    /* Android Share (MTA) only: relay pairs AirDrop with MTA, never with LocalSend. */
+    public string Protocol { get => _protocol; set { Set(ref _protocol, value); Raise(nameof(IsMta)); Raise(nameof(Unsupported)); Raise(nameof(RadarStatus)); } }
+    // Reuse the ready line: keep the name and the live transfer status intact.
+    public string RadarStatus => Status == L.T("dev.ready")
+        ? App.ProtocolDisplayName(Protocol is "airdrop" or "" ? null : Protocol)
+        : Status;
+    /* OPPO Share (MTA v2) only: relay pairs AirDrop with MTA, never with LocalSend. */
     public bool IsMta => Protocol == "mta2";
+    /// <summary>An MTA v1 phone: recognised, but files go neither way yet (#362, #394).</summary>
+    public bool Unsupported => Protocol == "mta1";
+    /// <summary>What to show while nothing is being sent.</summary>
+    public string IdleStatus => L.T(Stale ? "dev.staleWaiting" : Unsupported ? "dev.mtaV1" : "dev.ready");
     /// <summary>A PC seen through LocalSend ("LocalSend · Windows"), which used to get the phone icon (#365).</summary>
     bool IsPcModel => Model.Contains("Windows", StringComparison.OrdinalIgnoreCase) ||
                       Model.Contains("Linux", StringComparison.OrdinalIgnoreCase) ||
@@ -77,7 +87,7 @@ public sealed class Device : Observable
             return "\uE8EA";
         }
     }
-    public string Status { get => _status; set => Set(ref _status, value); }
+    public string Status { get => _status; set { Set(ref _status, value); Raise(nameof(RadarStatus)); } }
     public double Progress { get => _progress; set => Set(ref _progress, value); }
     public bool Busy { get => _busy; set => Set(ref _busy, value); }
     DateTime _staleSince;
@@ -186,6 +196,9 @@ public sealed class AppModel : Observable
     public bool ModeChanging { get => _modeChanging; set => Set(ref _modeChanging, value); }
     string _modeNotice = "";
     public string ModeNotice { get => _modeNotice; set => Set(ref _modeNotice, value); }
+    bool _radioDeaf;
+    /// <summary>The card runs but has not received a single frame (#403).</summary>
+    public bool RadioDeaf { get => _radioDeaf; set => Set(ref _radioDeaf, value); }
     public int Channel { get => _channel; set => Set(ref _channel, value); }
     /// <summary>The network nekodrop's own Wi-Fi is on, "" if none.</summary>
     public string Ssid { get => _ssid; set => Set(ref _ssid, value); }
@@ -195,13 +208,17 @@ public sealed class AppModel : Observable
     /// <summary>Receiving allowed (visible to others).</summary>
     public bool Allow { get => _allow; set => Set(ref _allow, value); }
     bool _mtaOn, _mtaRelay;
-    /// <summary>Experimental Android Mutual Transmission Alliance (v2 LAN) enabled.</summary>
+    /// <summary>Experimental OPPO Share (MTA v2 over LAN) enabled.</summary>
     public bool MtaOn { get => _mtaOn; set => Set(ref _mtaOn, value); }
     bool _localSendOn;
     public bool LocalSendOn { get => _localSendOn; set => Set(ref _localSendOn, value); }
     bool _xiaomiOn;
     /// <summary>Experimental Xiaomi Share QR receiver is enabled.</summary>
     public bool XiaomiOn { get => _xiaomiOn; set => Set(ref _xiaomiOn, value); }
+    bool _quickShareOn, _huaweiShareOn, _otherProtocolOn;
+    public bool QuickShareOn { get => _quickShareOn; set => Set(ref _quickShareOn, value); }
+    public bool HuaweiShareOn { get => _huaweiShareOn; set => Set(ref _huaweiShareOn, value); }
+    public bool OtherProtocolOn { get => _otherProtocolOn; set => Set(ref _otherProtocolOn, value); }
     /// <summary>Experimental Apple &lt;-&gt; Android relay mode enabled.</summary>
     public bool RelayOn { get => _mtaRelay; set => Set(ref _mtaRelay, value); }
 }

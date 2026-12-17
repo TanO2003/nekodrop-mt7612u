@@ -22,6 +22,20 @@ if (-not (Test-Path (Join-Path $devourerSrc 'CMakeLists.txt'))) {
 & python -I "$PSScriptRoot\patch-radio-rtl.py" $winawdl
 if ($LASTEXITCODE -ne 0) { throw 'RTL radio patch failed' }
 
+# Kestrel USB transport (--usb vid:pid) and the TP-Link RTL8832CU id.
+& python -I "$PSScriptRoot\patch-radio-usb.py" $winawdl
+if ($LASTEXITCODE -ne 0) { throw 'RTL USB radio patch failed' }
+
+# RTL8822CE (10EC:C822): the die's own bring-up on the same 88xx ring plane (#437).
+# Runs after them: it edits files the two patches above also touch.
+& python -I "$PSScriptRoot\patch-radio-c822.py" $winawdl
+if ($LASTEXITCODE -ne 0) { throw 'RTL8822CE patch failed' }
+
+# Windows 10 has no AllocateUserPhysicalPages2 (#497). After the patch above,
+# which finds its places by line number.
+& python -I "$PSScriptRoot\patch-radio-win10.py" $winawdl
+if ($LASTEXITCODE -ne 0) { throw 'RTL Windows 10 patch failed' }
+
 $vcpkgCandidates = New-Object System.Collections.Generic.List[string]
 foreach ($c in $env:VCPKG_ROOT, $env:VCPKG_INSTALLATION_ROOT, 'C:\vcpkg') {
   if ($c) { $vcpkgCandidates.Add($c) }
@@ -47,6 +61,15 @@ if (-not $vcpkgRoot) {
   throw "vcpkg not found (need vcpkg.exe and scripts\buildsystems\vcpkg.cmake). Checked: $($vcpkgCandidates -join ', ')"
 }
 $env:VCPKG_ROOT = $vcpkgRoot
+
+# A stale VCPKG_DEFAULT_BINARY_CACHE (pointing at a directory that no longer
+# exists) fails vcpkg install outright. Fall back to a build-local cache.
+if ($env:VCPKG_DEFAULT_BINARY_CACHE -and
+    -not (Test-Path $env:VCPKG_DEFAULT_BINARY_CACHE)) {
+  Write-Warning "VCPKG_DEFAULT_BINARY_CACHE '$env:VCPKG_DEFAULT_BINARY_CACHE' does not exist; using a build-local cache."
+  $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $repo 'build\vcpkg-archives'
+  New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+}
 
 $build = Join-Path $repo 'build\rtlradio'
 & $tools.CMake -S $radioSrc -B $build -G Ninja `

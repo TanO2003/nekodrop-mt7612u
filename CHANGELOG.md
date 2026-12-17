@@ -1,18 +1,565 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.8.0`**（首个稳定基线为 `v0.1.22`）。
-> - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 仅滚动保留最新 4 个每时版 + 稳定版（最多 5 个 Release），历史 Git Tag 全部保留。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.2.0`**（首个稳定基线为 `v0.1.22`）。
+> - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
 
 ---
 
 ## Unreleased
 
+## v3.3.4 (Preview / 预览版)
+
+### 首页与插件 / Home & plugins
+
+- 首页雷达只保留两道浅灰圆环。淡色光晕从本机图标背后缓慢展开、收回，图标和边框保持不动。搜索时隐藏“本机”字样，短窗口为圆环和提示重新分配空间。切到设置、最小化或关闭系统动画时停止波纹。 / A soft halo expands and contracts behind the fixed hub, with two subtle guide rings. Compact windows balance the rings and search text. Waves pause in settings, when minimized, or with system animations off.
+- 传输进度暂时不变时，进度弧仍有轻微明暗变化。弧长只表示真实进度，不再额外显示亮点。 / Transfer arcs gently pulse between progress updates without moving the endpoint or adding a dot.
+- 插件和商店的安装按钮使用主题色和下载图标。卸载、撤销仍用中性色。 / Install buttons use the accent color and a download glyph where space allows. Remove and undo stay neutral.
+- #542：右上角外观按钮改为在标题栏显示当前模式，不再弹出悬浮提示。原机闪退待复测。 / The appearance button shows the current mode inline instead of opening a tooltip. The reported crash still needs confirmation on the affected PC.
+
+## v3.3.3 (Preview / 预览版)
+
+> **v3.3 全新 Rust + GPUI 原生客户端（预览版）**：整套前端从 C# WPF 重写为 **Rust + GPUI**（零 .NET、零 WebView2），安装包从约 **78 MB 缩减至 19 MB**，支持 Windows Fluent 磨砂/云母材质、一体化可折叠侧栏与富媒体系统通知。覆盖安装保留全部设置、账号、历史与插件；稳定版通道仍保留 `v3.2.0`。 / **v3.3 Brand-new Rust + GPUI native client (Preview)**: rewritten from C# WPF (zero .NET, zero WebView2), installer shrunk from **~78 MB to 19 MB**, with native Fluent materials, unified expandable sidebar, and rich notifications. Installs in place while preserving all settings, accounts, history, and plugins; Stable stays on `v3.2.0`.
+
+### AirDrop 收发与设备发现 / AirDrop Discovery & Transfers
+
+- **按需搜索，收发不打断**：后台启动时仅按接收设置监听，不再主动发起搜索；打开首页或访达视图才开始查找设备，关窗后保留 90 秒且不打断进行中的收发；回到空雷达时重新唤醒附近设备。 / *On-demand discovery: passive listen on startup until Home or Finder opens, stays warm 90 s after closing without interrupting active transfers, and re-wakes peers on an empty radar.*
+- **修复设备重连状态错乱**：修复 iPhone 重新出现后，接收请求误挂到旧灰色卡片或同一台手机显示两次的问题；接收确认、进度与发送目标独立维护，旧目标不能用于发送。 / *Fixed stale/duplicate device cards on reconnect; receive confirmation/progress is isolated from outbound send targets.*
+- **更稳的传输过程**：从收到请求到上传结束暂停后台探测与额外蓝牙唤醒；修复确认时断线、链接附带文件与引擎重启后接收状态残留的问题；发送成功与取消提示自动收起。 / *Pauses extra background probes and BLE wakes during active transfers; fixes mid-accept disconnects, link attachments, and stuck states after engine restarts; auto-dismisses sent/cancelled prompts.*
+- **网络切换与 mDNS 韧性**：热切换地址时单次读不到 `awdl0` 不再立即断连；首次加入 mDNS 失败自动重试，无需重启客户端。 / *Transient `awdl0` read misses during address hot-switching no longer drop connections; initial mDNS join failures retry automatically.*
+- **兼容单播 mDNS 应答**（[#539](https://github.com/zheznanohana/nekodrop/pull/539)，感谢 [@J1mmyLau](https://github.com/J1mmyLau)）：兼容只回单播 QU 的设备，同进程广播和浏览监听共享应答并保留组播回退，临时端口异常不再清空设备列表。 / *Unicast QU mDNS support (#539, thanks @J1mmyLau) with multicast fallback and resilience against transient port errors.*
+
+### 网卡与诊断 / Wi-Fi Cards & Diagnostics
+
+- **实验性支持 Arrow Lake 平台 Intel BE201 (FM)**（[#540](https://github.com/zheznanohana/nekodrop/pull/540)，感谢 [@nyako-cake](https://github.com/nyako-cake)）：支持 `8086:7740` 上的 BE201（FM），按子系统 ID 区分同编号的 AX203 / AX211，补齐按需固件、安装识别与诊断报告（作者已验证无线电启动与 Wi-Fi 连接，实机 AirDrop 传输欢迎反馈）。 / *Experimental Intel BE201 (FM) on Arrow Lake `8086:7740` (#540, thanks @nyako-cake), distinguished from AX203/AX211 by subsystem ID, with on-demand firmware, installer detection, and diagnostics.*
+
+## v3.3.2 (Preview / 预览版)
+
+> 打磨全新 **Rust + GPUI** 原生前端：首页与设置合二为一、接入顺滑过渡动效，新增深浅色一键切换与卡片圆角实时调节。 / *Polishes the new **Rust + GPUI** frontend with a unified Home & Settings sidebar window, smooth transitions, instant light/dark/system cycling, and live card corner-radius controls.*
+
+### 首页与一体化侧栏 / Unified Home & Sidebar
+
+- **首页与设置合一**：点击左侧图标展开对应设置页，点「首页」收回；靠右向左展开、靠左向右展开并避开任务栏，收回时同步缩小窗口与毛玻璃背景。 / *Home and Settings share one expandable window opening away from the screen edge and taskbar, shrinking the window and backdrop cleanly on collapse.*
+- **可折叠侧栏与窗口记忆**：左上角 `☰` 可隐藏/展开侧栏（收起只减侧栏宽度、不拉伸卡片）；首页与设置分别记住各自宽度、共用最后调整的高度。 / *Collapsible sidebar (`☰`) without stretching cards; Home and Settings remember independent widths while sharing height.*
+- **导航与状态保留**：收发状态改成下拉入口，Wi-Fi 和「关于与更新」移到左下并在当前窗口打开；首页保留待发文件、设备和最近记录，切换分类保留设置草稿。 / *Status moved to a dropdown, Wi-Fi and About/Updates moved to the lower-left (opening in-window), preserving staged files, devices, history, and setting drafts.*
+- **雷达与过渡动效**：雷达恢复同心圆且轨道/波纹避开文字；接收进度环显示在发送方头像上并移除重复顶部进度条；展开/收回、侧栏选中条、开关与视图切换加入平滑过渡，尊重 Windows 动画设置，空闲时停止雷达动画。 / *Concentric radar rings with text-aware layout, avatar progress rings, and smooth panel/sidebar/switch transitions respecting Windows animation settings.*
+
+### 外观与设置 / Appearance & Settings
+
+- **深浅色一键切换**：点右上角图标在跟随系统、深色与浅色间循环切换并保存（固定明暗主题仍使用自身配色）。 / *Top-right icon cycles System / Dark / Light mode and saves your preference.*
+- **卡片圆角调节与设置重组**：常规页新增卡片圆角实时调节与重置，接收目录与「打开文件夹」集中到常规页为首页腾出最近记录空间；重组所有设置分区并按选项显隐相关项，优化中文换行与插件卡片精简显示。 / *Live card corner-radius slider with reset, consolidated receive folder setting, contextual settings layout, cleaner text wrapping, and deduplicated plugin badges.*
+
+## v3.3.1 (Preview / 预览版)
+
+> 为全新 **Rust + GPUI** 客户端恢复原生 Windows Fluent 磨砂/云母材质，大幅升级富媒体 Windows 通知，并优化 iPhone → 电脑接收链路。 / *Restores native Windows Fluent Mica/Acrylic backdrops in the **Rust + GPUI** client, upgrades rich Windows notifications, and optimizes iPhone → PC receive buffers.*
+
+### Fluent 窗口与交互 / Fluent Materials & Polish
+
+- **原生磨砂与云母背景**：GPUI 首页与发送窗使用轻磨砂（Acrylic），设置、历史与 Wi-Fi 使用系统云母（Mica）；透明效果留在背景层，修正深色文字、卡片灰边与雷达区发暗；关闭系统透明、启用高对比度或不支持合成时退回实色。 / *Acrylic on Home/Send and system Mica on Settings/History/Wi-Fi; fixes dark text contrast and radar dimming with automatic solid fallback.*
+- **兼容现有主题包材质**：复用现有主题包的 Mica、Mica Alt、Acrylic 与实色配置，无需更换主题包；漫画和墨色主题保留实色。 / *Reuses existing theme pack material settings; manga and ink themes remain solid.*
+- **细节排版优化**：优化接收气泡与本机图标间距、居中网格操作、去掉重复发送状态，改进设置标签留白并显示当前选中主题名。 / *Refined bubble spacing, centered grid actions, removed duplicate send statuses, and improved settings spacing.*
+
+### 富媒体 Windows 通知 / Rich Windows Notifications
+
+- **按内容类型展示预览**：接收请求区分照片、视频、链接与文件并展示发送方预览；统一请求标识，修复重复弹窗、点击接受/始终接受/拒绝无效及过期请求仍显示接收中的问题。 / *Type-aware transfer requests with sender previews; unified request IDs fixing duplicate toasts, broken actions, and stale expired states.*
+- **图片、视频封面 & 链接卡片**：收到照片直接出图，视频优先用 Windows 提取封面；修复 iPhone 分享 `.url` 被当成普通文件的问题并支持 `.webloc`；B 站（含 `b23.tv`）与 YouTube 分享尝试联网抓标题与封面（超时/离线保留链接和操作），通知操作支持冷启动与已运行状态。 / *Inline photo previews, Windows-extracted video covers, proper `.url` / `.webloc` handling with Bilibili (`b23.tv`) & YouTube metadata fetching, and warm/cold-start click actions.*
+- **完整传输结果反馈**：补齐接收中断、发送成功、部分送达、失败、中继结果及复制反馈；收发窗口处于前台时避免重复提示，未答复请求在失焦后仍会提醒。 / *Full status notifications for interruptions, partial deliveries, failures, relay results, and clipboard copies.*
+
+### iPhone → 电脑 / iPhone → PC
+
+- **接收缓冲区复用**：AirDrop 复用接收缓冲区，避免每次短读清零 256 KiB 并减少热路径分配；最后一笔传输结束后恢复按需模式快速释放。 / *Reuses AirDrop receive buffers to avoid per-read 256 KiB zeroing and hot-path allocations; restores fast on-demand release.*
+- **分段耗时诊断**：`airdrop-speed.log` 新增 RX 接收、收尾、应答分段计时与吞吐，不写入文件名、链接或设备名。 / *Adds redacted RX phase timings and throughput breakdown to `airdrop-speed.log`.*
+
+---
+
+## v3.3.0 (Preview / 预览版)
+
+> nekodrop 换了全新的 Windows 客户端，安装包从约 78 MB 减到 19 MB。直接覆盖安装即可升级，设置、账号、历史和插件都会保留。想用稳定版请留在 `v3.2.0`。 / nekodrop has a brand-new Windows client, and the installer is down from about 78 MB to 19 MB. Install over your current version; settings, accounts, history and plugins are kept. To stay on Stable, keep `v3.2.0`.
+
+**新客户端 / New client**
+
+- **界面用 Rust + GPUI 重写**，替换原来的 WPF 客户端，不再需要 .NET。升级时会清理安装目录里的旧版文件。 / **The interface is rewritten in Rust with GPUI**, replacing the WPF client. It no longer needs .NET, and upgrading removes the old client's files from the install folder.
+- **安装包更小，首次安装可能需要联网**（[#501](https://github.com/zheznanohana/nekodrop/pull/501)，感谢 @Futaoj）：多个引擎合并成一个程序；Wi-Fi 固件不再全部打包，安装时只下载你的网卡需要的那份，并校验 SHA-256。 / **Smaller installer; the first install may need internet access** (#501, thanks @Futaoj). Most engines now share one program. Setup downloads only the Wi-Fi firmware your card needs and checks its SHA-256, instead of bundling all of it.
+- **主面板点到别处不再自动收起**，拖动后会记住位置。雷达、列表、网格只装了一种时，不再显示切换条。 / **The main panel stays open when you click elsewhere** and remembers where you dragged it. The view switcher is hidden when only one view is installed.
+- **旧主题可能和以前不一样**：配色等通用设置仍然有效，但新客户端不支持主题里的 WPF 样式（XAML）。 / **Older themes may look different**: colors and other common settings still work, but the new client does not support WPF styles (XAML) inside a theme.
+
+**传输 / Transfers**
+
+- **AirDrop 不会再发给同名的另一台设备**（[#507](https://github.com/zheznanohana/nekodrop/pull/507)，感谢 @RayrenSX）：发送和重试都会核对是不是你选中的那台；对方变了会请你重新选择。默认设备有多个同名匹配时，也会请你手动选。 / **AirDrop no longer sends to a different device with the same name** (#507, thanks @RayrenSX). Every send and retry checks that it is the device you picked, and asks you to choose again if it changed or if several devices match your default.
+- **AirDrop 传输时暂停其他蓝牙搜索**，减少对传输的干扰。 / **Other Bluetooth discovery pauses during AirDrop transfers** to reduce interference.
+- **修复同时连着网线和 Wi-Fi 时，华为手机找不到电脑**（[#527](https://github.com/zheznanohana/nekodrop/issues/527)，感谢 @dreamaplely）：华为分享现在优先使用 nekodrop 连接的 Wi-Fi。 / **Fixed Huawei phones not finding a PC that is on both Ethernet and Wi-Fi** (#527, thanks @dreamaplely). Huawei Share now prefers the Wi-Fi network nekodrop is connected to.
+
+**网卡 / Wi-Fi cards**
+
+- **Intel BE200 发送大幅提速**（[#528](https://github.com/zheznanohana/nekodrop/pull/528)，感谢 @konik-yt）：作者实测发给 iPhone 从约 4 MB/s 提升到 32 MB/s，连续发送也不再掉速。 / **Much faster sending on Intel BE200** (#528, thanks @konik-yt): from about 4 to 32 MB/s to an iPhone in the author's test, and later sends no longer slow down.
+- **Realtek RTL8832CU（USB）更稳定，升为 Gold**（[#531](https://github.com/zheznanohana/nekodrop/pull/531)，感谢 @imReker）：网卡卡死时不再留下关不掉的进程；重新插上后如果变成「驱动光盘」，会自动切回网卡。 / **Realtek RTL8832CU (USB) is more stable and now rated Gold** (#531, thanks @imReker). A stuck adapter no longer leaves a process that cannot be closed, and one that comes back as a driver CD is switched back to Wi-Fi.
+- **识别更多 MediaTek MT7922**（[#532](https://github.com/zheznanohana/nekodrop/pull/532)，感谢 @projecthorizon993；[#529](https://github.com/zheznanohana/nekodrop/issues/529)，感谢 @huabuyu233）：支持硬件 ID 为 `0B48:7922` 的型号，例如 Redmi Book Pro 15 2023 上的这张。 / **More MediaTek MT7922 cards are recognized** (#532, thanks @projecthorizon993; #529, thanks @huabuyu233): those with hardware ID `0B48:7922`, such as the one in the Redmi Book Pro 15 2023.
+- **修复服务异常退出后网卡一直被占用、只能重启电脑**（[#526](https://github.com/zheznanohana/nekodrop/issues/526)，感谢 @Blossom-star）：服务退出时，Windows 会一起结束它启动的网卡程序。 / **Fixed the card staying locked until a reboot after the service crashed** (#526, thanks @Blossom-star). Windows now ends the radio programs together with the service.
+
+**插件 / Plugins**
+
+- **修复卸载或更新运行中的插件时提示「另一个程序正在使用此文件」**：现在会先停止插件再操作，卸载前也会请你确认。 / **Fixed "another program is using this file" when removing or updating a running plugin**. The plugin is stopped first, and removal asks for confirmation.
+
+**从 3.2.5～3.2.7 测试版升级 / Coming from the 3.2.5–3.2.7 test builds**
+
+- 修复点「接收文件保存位置 → 更改…」闪退、快捷方式图标空白，以及滚动条无法拖动。 / Fixed the crash when changing the receive folder, blank shortcut icons, and scroll bars that could not be dragged.
+
+**贡献者 / Contributors**
+
+- [@Futaoj](https://github.com/Futaoj)：统一引擎与按需下载固件 / the unified engine and on-demand firmware（#501）。
+- [@RayrenSX](https://github.com/RayrenSX)：#507。
+- [@konik-yt](https://github.com/konik-yt)：#528。
+- [@imReker](https://github.com/imReker)：#531。
+- [@projecthorizon993](https://github.com/projecthorizon993)：#532。
+- 问题反馈 / Reports：[@Blossom-star](https://github.com/Blossom-star)（#526）、[@dreamaplely](https://github.com/dreamaplely)（#527）、[@huabuyu233](https://github.com/huabuyu233)（#529）。
+
+[全部改动 / Full comparison](https://github.com/zheznanohana/nekodrop/compare/v3.2.4...v3.3.0)
+
+---
+
+## v3.2.7-alpha (Alpha / 测试版)
+
+**GPUI Windows 测试版，覆盖现有安装，不支持并排安装。** 日常使用建议留在稳定版。
+
+- 同步主线至 3.2.4，包括 TUN 重连、AX201 / MT7902 调整及文本中继修复。三个设备视图空闲时显示传输协议。
+- 首页和发送页只列出已安装的雷达、列表、网格；只剩一个时隐藏切换条。插件页有待应用的模块变更时，底部固定显示放弃与应用，确认框列出具体改动。
+- 主面板不再因短暂失焦自动收起；统一中文拖放浮窗字重并增加文字空间。
+- AirDrop 传输时暂停竞争的蓝牙发现，保留正在传输的 MTA，并在传输期间维持服务活跃。成功发送的上传耗时与对端确认耗时记录在 %LOCALAPPDATA%\nekodrop\airdrop-speed.log。实际速率仍需同机实测。
+
+**Experimental GPUI build.** Replaces the existing installation. Includes mainline 3.2.4 changes, installed view filtering, a fixed module apply bar, focus and drag caption fixes, and Bluetooth coordination during AirDrop. Real-device throughput varies.
+
+---
+
+## v3.2.6-alpha (Alpha / 测试版)
+
+**GPUI 原生 Windows 客户端的功能对齐版，仅供手动测试。** 沿用原安装位置，覆盖安装会替换现有客户端和服务，并非并排安装。日常使用建议继续用稳定版。
+
+- 界面支持 9 种语言（跟随系统 + 8 种）并可即时切换，收件按语言归类可设置；设置中可以选择更新下载源。
+- 补齐小米互传：小米账号扫码登录、SSID 与网络密钥、配对二维码窗口、退出登录；网卡页可以手动选择网卡与型号。
+- 中继规则编辑器恢复：规则增删、来源/去向选择、附近设备扫描和规则流向图；来件请求用系统通知询问接收或拒绝，通知里可以直接同意。
+- 「完全像 Finder」文件窗口、主窗口状态横幅、发送页逐文件列表与移除、拖浮窗逐文件移除和无效文件提示；全局快捷键被占用时会提示。
+- Apple ID / 证书界面重排并修正被裁切的按钮与间距，补上验证码步骤、进度指示和状态配色；确认与警告改用应用内主题窗口。
+- 长文案统一省略号截断，按钮宽度随文本伸缩；历史列表虚拟化，大数据量下不再一次性构建全部行。
+- 修复：快捷键录制、语言切换后资源管理器菜单未更新、诊断报告串、商店确认文案换行、极小窗口布局、若干无障碍与空状态问题。
+
+**Windows GPUI testing build.** Replaces the existing installation. Adds nine-language switching, Xiaomi account QR sign-in and pairing, the relay editor with a flow view, the Finder-style window, themed confirmation dialogs, dynamic text fitting and a virtualized history list. Not recommended for production.
+
+---
+
+## v3.2.5-alpha (Alpha / 测试版)
+
+**GPUI 原生 Windows 客户端，供手动测试。** 沿用原安装位置，覆盖安装会替换现有客户端和服务，并非并排安装。日常使用建议继续用稳定版。
+
+- 主界面、发送、历史记录、设置和托盘接入 Rust 收发控制器。雷达与页面切换采用非线性动效，不需要 WebView2。
+- 在主线 v3.2.3 上移植 v3.2.1-alpha 的统一引擎与按需固件，保留后续网卡、AWDL IPv6、小米互传和文件处理修复。华为分享和插件宿主仍为独立进程。
+- 首装可能需要联网。先校验本机缓存，缺少固件时按网卡下载并核对 SHA-256，完成后才停止旧服务。更新检查沿用主线通道，安装需用户确认。
+- **已知限制**：主要适配中文浅色界面，Apple ID 登录/导入、Finder、商店、主题与部分高级设置尚未完整迁移。未覆盖所有实体网卡与跨设备互传场景。
+
+**Windows GPUI testing build.** Replaces the existing installation. Combines the mainline fixes through v3.2.3 with the unified Rust engine and hardware-specific, SHA-256-verified firmware from v3.2.1-alpha. Internet access may be required during setup. Chinese light UI first; Apple ID onboarding, Finder, store, themes and advanced controls are incomplete. Not recommended for production.
+
+---
+
+## v3.2.4-alpha (Alpha / 测试版)
+
+**仅供自愿测试，不是稳定版。** 这是 Rust 桌面迁移分支的首个 Alpha。安装器沿用现有应用 ID，会替换已安装客户端、服务和相关组件，不支持并排安装。需要 Windows 10 19041+ x64 或 Windows 11 及 WebView2 Evergreen。请保留重要数据，生产环境建议留在稳定版。
+
+- 主窗口和设置迁移到 Tauri 2 + WebView2，托盘及拖放面板由 Win32 / Direct2D 绘制。默认隐藏 45 秒后释放 WebView。
+- 收发进度、实时速率、完成动效和部分送达的历史记录已接入新客户端。
+- 已知限制：部分布局和主题与 WPF 有差异，不执行旧主题的 XAML。六协议真机互传、升级兼容性和第三方插件仍需更多设备验证。
+
+**Opt-in test build, not stable.** This Rust desktop Alpha uses Tauri 2 / WebView2 and native Win32 tray and drop panels. Requires Windows 10 19041+ x64 or Windows 11 with WebView2 Evergreen. Setup replaces the existing client, service and related components, not a side-by-side install. Legacy XAML styles are not executed. Visual parity, real-device transfers, upgrades and third-party plugins are still under evaluation. Stay on Stable for production use.
+
+---
+
+## v3.2.4 (Preview / 预览版)
+
+- **Clash TUN 联动**（#518，感谢 @wunkei）：服务写入状态超时后会关闭连接，联动进程可自动重连。Windows 拒绝读取当前 Wi-Fi 时，日志会提示检查位置权限。 / **Clash TUN**: close stalled status pipes so the helper can reconnect after resume. Log a Location settings hint when Windows denies access to the current network.
+- **AX201 SoF/HR2**（#517，感谢 @61767603）：针对 7A70 / 00708086 修正固件延迟参数，AirDrop 接收改用单帧，处理发现 iPhone 后单播停滞的问题。 / **AX201 SoF/HR2**: correct the firmware LTR delay and use single-frame AWDL receive on 7A70 / 00708086 to address stalled unicast after discovery.
+- **MT7902 后台省电**（#515，感谢 @ReneXiong）：信标和固件完成通知不再反复延长忙轮询，空闲时让出 CPU。 / **MT7902**: beacons and firmware completions no longer extend busy polling in the background.
+- **同名设备更好区分**（#516，感谢 @shaliuxin）：雷达、列表和磁贴在设备名下显示传输协议，传输时显示进度。 / **Device picker**: show the protocol beneath each idle device name in radar, list and tile views.
+- **中继完整转发文本附件**（#513，感谢 @charleszhang309）：保留分享文本的链接操作、独立网址末尾的括号，并按 URL 键读取 .webloc。 / **Relay**: forward .txt attachments intact, keep link actions for text shares, preserve trailing parentheses in standalone URLs and read the URL key in .webloc shortcuts.
+
+---
+
+## v3.2.3 (Preview / 预览版)
+
+- **AX210 同时上网时，上传和局域网串流快多了**（[#510](https://github.com/zheznanohana/nekodrop/pull/510)、[#88](https://github.com/zheznanohana/nekodrop/issues/88)，感谢 @luna-kaze）：以前发往路由器的数据只能一帧一帧地发，上传只有 11–13 Mbps，串流会卡。现在交给网卡固件聚合发送，实测约 39 Mbps。只影响独立的 AX210。 / **AX210 uploads and LAN streaming are much faster in Concurrent mode** (#510, #88, thanks @luna-kaze): frames to the router went out one at a time, capping uploads at 11–13 Mbps and stuttering streams. The card's firmware now aggregates them; about 39 Mbps was measured. Only the discrete AX210 is affected.
+- **小米互传：同一小米账号的手机发来的文件会按「自动同意接收」直接保存**（[#511](https://github.com/zheznanohana/nekodrop/issues/511)，感谢 @AsheIcey5 的日志）：新的小米互传引擎漏掉了「已通过账号认证」的标记，所以设成「全部」后大多仍要手动点接收。 / **Xiaomi Share: files from a phone on your Xiaomi account follow auto-accept** (#511, thanks @AsheIcey5 for the logs): the new Xiaomi engine dropped the "account verified" mark, so most transfers still asked even with auto-accept set to everyone.
+- **HEIC 转 JPG 不会再覆盖已有的文件**（[#512](https://github.com/zheznanohana/nekodrop/pull/512)，感谢 @charleszhang309）：两张同名照片同时转换时，后一张可能覆盖前一张。 / **HEIC to JPG conversion no longer overwrites existing files** (#512, thanks @charleszhang309): two photos with the same name converted at once could overwrite each other.
+- **链接预览图超过 2 MB 时不再整张下载**（[#514](https://github.com/zheznanohana/nekodrop/pull/514)，感谢 @charleszhang309）。 / **Link preview images over 2 MB are no longer downloaded in full** (#514, thanks @charleszhang309).
+- **联发科 MT7920 可以同时上网和用 AirDrop 了，发送也更快**（[#505](https://github.com/zheznanohana/nekodrop/pull/505)，感谢 @projecthorizon993）：以前这张卡只能按需接管，传文件时会断网。现在可以选「同时上网和 AirDrop」，Wi-Fi 需要是 5 GHz。发给 iPhone 的速度从约 1 MB/s 提高到 7–15 MB/s。 / **MediaTek MT7920 can use Wi-Fi and AirDrop together, and sends faster** (#505, thanks @projecthorizon993): this card used to run on demand only, so the internet dropped while sharing. You can now choose "Wi-Fi and AirDrop together"; the Wi-Fi must be 5 GHz. Sending to an iPhone went from about 1 MB/s to 7–15 MB/s.
+
+## v3.2.2 (Preview / 预览版)
+
+- **MT7922 / RZ616 同时上网：刚连上就是全速**（[#496](https://github.com/zheznanohana/nekodrop/issues/496)、[#503](https://github.com/zheznanohana/nekodrop/issues/503)，感谢 @Haohao787、@Altair16823）：以前启动后第一次连 Wi-Fi 听不到路由器的广播，等 3 秒后只能按老标准连接，最高 54 Mbps，要手动扫描再重连才恢复。现在等待时就能听到，直接按 Wi-Fi 5 连接。 / **MT7922 / RZ616 in Concurrent mode: full speed from the first connection** (#496, #503, thanks @Haohao787 and @Altair16823). The first join after a start could not hear the router's beacon, waited 3 seconds and fell back to an old standard, 54 Mbps at most, until you scanned and reconnected. It now hears the beacon and joins with Wi-Fi 5.
+- **MT7921 / MT7922：扫描 Wi-Fi 不再打断正在进行的连接**（[#503](https://github.com/zheznanohana/nekodrop/issues/503)）：两件事撞在一起时，网卡被扫描带到别的信道，连接会接连失败。现在先连好再扫描。 / **MT7921 / MT7922: a Wi-Fi scan no longer breaks a join in progress** (#503). When the two met, the scan took the card to other channels and the join failed again and again. The scan now waits for the join.
+- **能找到隐藏网络了**（[#503](https://github.com/zheznanohana/nekodrop/issues/503)）：隐藏网络回应了名字，又会被它自己不带名字的广播覆盖掉，所以「添加隐藏网络」总说找不到。Intel 和联发科网卡都已修复。 / **Hidden networks are found** (#503). The network answered with its name, but its next nameless beacon wiped that out, so adding a hidden network always failed. Fixed for Intel and MediaTek cards.
+- **RTL8852CE / RTL8852BE / RTL8822CE 支持 Windows 10 的内存分配方式**（[#497](https://github.com/zheznanohana/nekodrop/issues/497)，感谢 @Wangxiaolong-ME 的分析）：Windows 10 22H2 缺少一个系统函数，网卡启动时报「radio exited」，还误说是内存碎片。现在没有这个函数时改用另一种办法。 / **RTL8852CE / RTL8852BE / RTL8822CE: memory allocation that works on Windows 10** (#497, thanks @Wangxiaolong-ME for the analysis). Windows 10 22H2 lacks one system function, so the radio exited and wrongly blamed fragmented memory. Without that function nekodrop now uses another way.
+- **AirDrop 虚拟网卡没有 IPv6 时自动处理**（[#504](https://github.com/zheznanohana/nekodrop/issues/504)，感谢 @yangyongkuan 的日志）：AirDrop 只走 IPv6，缺了它就会「听得到 iPhone，却一直列不出设备」。如果只是 `awdl0` 上的 IPv6 被取消勾选，nekodrop 会重新打开；如果整个 Windows 关掉了 IPv6，日志和诊断报告会写明原因和改法。 / **Missing IPv6 on the AirDrop adapter is handled** (#504, thanks @yangyongkuan for the logs). AirDrop runs over IPv6 only; without it the PC hears the iPhone but never lists it. If IPv6 was only unticked on `awdl0`, nekodrop turns it back on. If it is off in all of Windows, the log and the diagnostic report say so and how to change it.
+- **接收的文件可以按类型自动分到子文件夹**（[#498](https://github.com/zheznanohana/nekodrop/pull/498)、[#492](https://github.com/zheznanohana/nekodrop/issues/492)，感谢 @Shigz007）：在设置里打开「按文件类型自动归类接收的文件」即可，默认关闭；文件夹名称的语言可以单独选。 / **Received files can be sorted into folders by type** (#498, #492, thanks @Shigz007). Turn it on in Settings; it is off by default, and the language of the folder names can be chosen separately.
+- **安装程序认得老款 Intel 网卡了**（[#495](https://github.com/zheznanohana/nekodrop/issues/495)，感谢 @dcc2026）：7260 / 3160 / 7265 / 3165 / 3168 / 8260 / 8265 / 9260 和 8–9 代平台的 9560，以前只显示一串编号，还说「有固件就能加上」。现在会写出型号，并说明这几代需要另写驱动，目前没有适配计划。 / **Setup now recognizes older Intel cards** (#495, thanks @dcc2026). The 7260, 3160, 7265, 3165, 3168, 8260, 8265, 9260 and the 9560 in 8th/9th gen PCs were shown only as a device number, with a note that they could be added if firmware exists. Setup now names the card and says that these generations need a separate driver, which is not planned.
+
+## v3.2.0 (Stable / 稳定版)
+
+> 新的稳定版，替代 `v3.1.11`。直接覆盖安装即可升级，原来的设置和模块都会保留。 / New **Stable**, superseding `v3.1.11`. Install over your current version; your settings and modules are kept.
+
+- **插件前端交互条与菜单扩展（`api: 3` 新权限 `ui-bar` / `ui-menu`）**：第三方插件现在无需修改主程序即可在主面板顶部显示跟随主题的紧凑状态与快捷操作条（`set_bar`），并在托盘菜单（最多 3 项）与自身设备右键菜单（最多 4 项）中添加快捷入口（`set_menu`），点击后通过 `ui_action` 回调插件执行登录、刷新、查看状态等交互。两项权限均可在安装前查看，并在「设置 → 插件」中随时关闭；插件停止后自动清理界面。 / **Plugin interactive bar and menu extensions (`api: 3` permissions `ui-bar` / `ui-menu`)**: third-party plugins can now show a compact themed status and quick-action bar in the main panel (`set_bar`) and add items to the tray menu (up to 3) and their own device right-click menus (up to 4) via `set_menu`, receiving `ui_action` callbacks for sign-in, refresh, status checks and more. Both permissions are shown before install, can be turned off in Settings → Plugins at any time, and are cleared automatically when a plugin stops.
+- **插件商店与文档全面同步**：官方商店 [nekodrop-store](https://github.com/zheznanohana/nekodrop-store) 校验器与中英文 Wiki 已同步至 `v3.2.0` 规范（原生 `.exe` 入口、清单 `api: 2/3` 及 `ui-bar` / `ui-menu` 权限）。 / **Store and docs brought up to date**: the official [nekodrop-store](https://github.com/zheznanohana/nekodrop-store) validator and Chinese/English Wiki now match the `v3.2.0` rules (native `.exe` entries, manifest `api: 2/3`, and `ui-bar` / `ui-menu` permissions).
+
+## v3.1.11 (Stable / 稳定版)
+
+> 新的稳定版，替代 `v3.1.4`，包含 `v3.1.5`–`v3.1.10` 的全部改动。直接覆盖安装即可升级，原来的设置和模块都会保留。用小米互传的请务必更新。 / New **Stable**, superseding `v3.1.4`, with everything from `v3.1.5`–`v3.1.10`. Install over your current version; your settings and modules are kept. If you use Xiaomi Share, please update.
+
+- **修好小米互传，手机和电脑又能互相传文件了**（[#487](https://github.com/zheznanohana/nekodrop/issues/487)，感谢 @YJMAII 一轮轮的测试和日志）：3.0.5 换成 Rust 引擎后出现的几个问题都已修复。 / **Xiaomi Share works in both directions again** (#487, thanks @YJMAII for round after round of tests and logs). Several problems that came with the Rust engine in 3.0.5 are fixed.
+  - **电脑发到手机**：不再因为「clear SDK control」中断。 / **PC to phone**: no longer stops with "clear SDK control".
+  - **手机发到电脑**：不再「连接失败」，也不再报「file size changed」；视频和较大的文件也能收了。 / **Phone to PC**: no more "connection failed" or "file size changed", and videos and larger files arrive too.
+- **「互传联盟」改为独立的「OPPO 互传」模块**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)，感谢 @loikuan 的建议）：支持 OPPO / 一加 / 真我手机，功能和以前一样，只是名字写清楚了。原来的开关、默认设备、中继规则和已安装的模块都会保留。 / **"Android Share / Mutual Transmission Alliance" is now its own OPPO Share module** (#481, thanks @loikuan for the suggestion). It works with OPPO / OnePlus / realme phones as before, under a clearer name. Your switch, default devices, relay rules and installed module are kept.
+- **OPPO 互传：发送失败时自动重试，并说明原因**（[#491](https://github.com/zheznanohana/nekodrop/issues/491)，感谢 @RegineChoi 的分析）：手机没有回应或还没准备好接收时，以前只显示「0x8000000B」。现在会先重试几次，仍然不行就写明是蓝牙连不上手机，还是手机没有打开互传接收。 / **OPPO Share retries a failed send and explains what went wrong** (#491, thanks @RegineChoi for the analysis). When the phone did not answer or was not ready to receive, nekodrop only showed "0x8000000B". It now tries a few times, then says whether Bluetooth could not reach the phone or the phone's Share was not ready to receive.
+- **新增联发科 MT7920（`14C3:7920`）支持**（实验性，[#490](https://github.com/zheznanohana/nekodrop/pull/490)、[#463](https://github.com/zheznanohana/nekodrop/issues/463)，感谢 @Valtarean）：只支持按需模式，收发 AirDrop 时会暂时接管网卡，用完交还给 Windows。 / **MediaTek MT7920 (`14C3:7920`) support** (experimental, #490, #463, thanks @Valtarean). On-demand mode only: nekodrop takes the card while you use AirDrop and gives it back to Windows afterwards.
+- **BE211：连续发送时第二次不再变慢**（[#488](https://github.com/zheznanohana/nekodrop/pull/488)，感谢 @Kaleidoscope-C）。 / **BE211: a second send right after the first stays fast** (#488, thanks @Kaleidoscope-C).
+- **拖拽发送时不再重复弹出系统通知**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)，感谢 @loikuan）。 / **No duplicate notification when you send by drag and drop** (#481, thanks @loikuan).
+- **其他**：日志会写清是哪个协议出错（[#489](https://github.com/zheznanohana/nekodrop/issues/489)），第三方模块的日志重新写进 engine.log；更新或卸载时会清理旧版留在开始菜单里的两个 Clash 快捷方式（[#481](https://github.com/zheznanohana/nekodrop/issues/481)）。 / **Also**: logs say which protocol failed (#489), third-party module logs are back in engine.log, and updating or uninstalling removes two leftover Clash shortcuts from the Start menu (#481).
+
+## v3.1.10 (Preview / 预览版)
+
+- **小米互传：视频和较大的文件也能从手机发到电脑了**（[#487](https://github.com/zheznanohana/nekodrop/issues/487)，感谢 @YJMAII 的日志）：文件越大，手机每次发来的数据块也越大。换成 Rust 引擎后，nekodrop 最多只接受 2 MB 的数据块，所以图片正常，视频一开始传就中断。现在恢复为以前的 16 MB。 / **Xiaomi Share: videos and larger files now arrive from the phone too** (#487, thanks @YJMAII for the logs). The larger the file, the larger the pieces the phone sends. Since the move to the Rust engine nekodrop took pieces of up to 2 MB only, so pictures worked and videos stopped right at the start. The limit is back to 16 MB.
+
+## v3.1.9 (Preview / 预览版)
+
+- **新增联发科 MT7920（`14C3:7920`）支持**（实验性，[#490](https://github.com/zheznanohana/nekodrop/pull/490)、[#463](https://github.com/zheznanohana/nekodrop/issues/463)，感谢 @Valtarean）：只支持按需模式，收发 AirDrop 时会暂时接管网卡，用完交还给 Windows。作者已用 iPhone 16 Pro 完成双向传输。 / **MediaTek MT7920 (`14C3:7920`) support** (experimental, #490, #463, thanks @Valtarean). On-demand mode only: nekodrop takes the card while you use AirDrop and gives it back to Windows afterwards. The author has sent files both ways with an iPhone 16 Pro.
+
+## v3.1.8 (Preview / 预览版)
+
+- **「互传联盟」改为独立的「OPPO 互传」模块**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)，感谢 @loikuan 的建议）：这个模块用的其实是 OPPO 互传的协议，支持 OPPO / 一加 / 真我手机，以前的名字容易让人以为所有安卓品牌都能用。现在它和小米互传一样单独列出，使用说明和蓝牙诊断也移到了它自己的开关下面。更新后，原来的开关、默认设备、中继规则和已安装的模块都会保留。其他品牌使用的互传联盟（v1）目前仍不支持。 / **"Android Share / Mutual Transmission Alliance" is now its own OPPO Share module** (#481, thanks @loikuan for the suggestion). It speaks OPPO Share's protocol and works with OPPO / OnePlus / realme phones; the old name suggested that every Android brand would work. It is now listed on its own, like Xiaomi Share, with its instructions and Bluetooth diagnostics under its own switch. Your switch, default devices, relay rules and installed module are kept. The Mutual Transmission Alliance (v1) that other brands use is still not supported.
+- **小米互传：接收时不再报「file size changed」**（[#487](https://github.com/zheznanohana/nekodrop/issues/487)，感谢 @YJMAII 的日志）：有些手机开始传文件时不会写明长度，换成 Rust 引擎后，nekodrop 把这当成文件大小变了，刚接受就中断。现在和以前一样，以手机最初报的大小为准。 / **Xiaomi Share no longer stops with "file size changed" when receiving** (#487, thanks @YJMAII for the logs). Some phones do not state a length when they start sending a file, and since the move to the Rust engine nekodrop took that for a changed size and stopped right after you accepted. It goes by the size the phone first announced again, as before.
+
+## v3.1.7 (Preview / 预览版)
+
+- **小米互传：手机发到电脑时不再「连接失败」**（[#487](https://github.com/zheznanohana/nekodrop/issues/487)，感谢 @YJMAII 的日志）：手机发文件时要连进电脑的一个临时端口，v3.0.5 换了接收程序后，安装器没有给它放行 Windows 防火墙。现在安装时会放行（仅限本地网络）；一次接收结束或失败后，也会马上准备好接收下一次，不用再等 15 秒。 / **Xiaomi Share: sending from the phone to the PC no longer ends in "connection failed"** (#487, thanks @YJMAII for the logs). The phone connects to a temporary port on the PC. v3.0.5 moved receiving to a new program, and the installer did not allow it through Windows Firewall. It does now (local network only). nekodrop is also ready for the next transfer right after one ends or fails, instead of 15 seconds later.
+- **日志写清是哪个协议出错**（[#489](https://github.com/zheznanohana/nekodrop/issues/489)）：端口被占用之类的错误现在会带上协议名，诊断报告不再一律算作 AirDrop 的错误。 / **Logs say which protocol failed** (#489). Errors such as a port already in use now carry the protocol's name, and the diagnostic report no longer calls them all AirDrop errors.
+
+## v3.1.6 (Preview / 预览版)
+
+- **拖拽发送时不再重复弹出系统通知**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)，感谢 @loikuan 的截图）：拖拽小窗还开着、已经显示发送结果时，不再另外弹一条「已发送」或「发送失败」。收起小窗后，通知照常弹出。 / **No duplicate notification when you send by drag and drop** (#481, thanks @loikuan for the screenshot). While the drag window is open and shows the result, nekodrop no longer adds a "sent" or "failed" notification. They still appear once the window is closed.
+- **第三方模块的日志重新写进 engine.log**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)）：v3 把模块放进独立进程后，模块自己的日志和蓝牙报错都丢了。现在恢复，并多记录蓝牙广播什么时候真正开始、什么时候为 AirDrop 传输暂停和恢复。 / **Third-party module logs are back in engine.log** (#481). Since v3 runs modules in a separate process, their own log lines and Bluetooth errors were lost. They are written again, along with when a Bluetooth advertisement really starts, pauses for an AirDrop transfer and resumes.
+
+## v3.1.5 (Preview / 预览版)
+
+- **小米互传：发送时不再因为「clear SDK control」中断**（[#487](https://github.com/zheznanohana/nekodrop/issues/487)，感谢 @YJMAII 的报告）：有些手机会先发一小段未加密的数据，换成 Rust 引擎后，nekodrop 一收到它就让整次传输失败。现在和以前一样跳过，继续连接。 / **Xiaomi Share no longer stops with "clear SDK control" when sending** (#487, thanks @YJMAII for the report). Some phones first send a short unencrypted frame, and since the move to the Rust engine nekodrop failed the whole transfer on it. It is skipped again, as before.
+- **BE211：连续发送时第二次不再变慢**（[#488](https://github.com/zheznanohana/nekodrop/pull/488)，感谢 @Kaleidoscope-C）：隔几秒再发一次时，会继续使用已经协商好的快速传输。 / **BE211: a second send right after the first stays fast** (#488, thanks @Kaleidoscope-C). It reuses the fast transfer mode that was already agreed instead of asking for it again.
+- **清理旧版留下的两个 Clash 快捷方式**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)，感谢 @loikuan）：2.5 和 2.6 版放在开始菜单里的「enable / disable Clash TUN switching」，更新或卸载时会一并删除。 / **Two leftover Clash shortcuts are cleaned up** (#481, thanks @loikuan). Updating or uninstalling now removes the "enable / disable Clash TUN switching" entries that 2.5 and 2.6 put in the Start menu.
+
+## v3.1.4 (Stable / 稳定版)
+
+- **AX201（`8086:7A70`，子系统 `00748086`）默认恢复 80 MHz，遇卡顿再自动切 20 MHz**（[#478](https://github.com/zheznanohana/nekodrop/issues/478)，感谢 @yamabuki-saaya 的对照日志）：这款网卡在不同机型上表现不一致，之前统一锁定 20 MHz 后，原本 80 MHz 正常的机器反而收不到 iPhone 的宽频数据帧、握手超时。现在 `7A70:00748086` 默认使用 80 MHz，仅在实际检测到 5 GHz 发送停滞时自动切换并记住 20 MHz；`7AF0:00748086` 保持 20 MHz 不变。 / **Intel AX201 (`8086:7A70`, subsystem `00748086`) starts at 80 MHz again and drops to 20 MHz only if TX stalls** (#478, thanks @yamabuki-saaya for the side-by-side logs). Machines with this ID do not all behave the same: forcing 20 MHz broke ones that worked at 80 MHz by preventing reception of wide-channel iPhone frames during TLS handshake. `7A70:00748086` now starts at 80 MHz and switches to 20 MHz automatically (and remembers it) only if a 5 GHz TX stall occurs; `7AF0:00748086` stays at 20 MHz.
+- **未开启小米妙享时不再在启动时报错或刷屏日志**（[#484](https://github.com/zheznanohana/nekodrop/issues/484)，感谢 @Altair16823 的日志）：此前只开启 AirDrop 时，客户端仍会尝试启动未启用的 `xiaomi-lyra` 并留下 `xiaomi-lyra startup failed` 与 `Rust protocol.look: protocol is not active`。现在未开启的协议不会尝试启动，也不会再刷屏。 / **Disabled Xiaomi Lyra no longer fails at startup or spams engine logs** (#484, thanks @Altair16823 for the logs). On AirDrop-only setups, the client still tried to start the disabled `xiaomi-lyra` protocol, logging `xiaomi-lyra startup failed` and repeated `Rust protocol.look: protocol is not active` entries. Disabled protocols are now skipped cleanly.
+- **并发模式读取当前 Wi-Fi 密钥更可靠，无法读取时正确回落到按需模式**（[#484](https://github.com/zheznanohana/nekodrop/issues/484)）：放宽了 Rust 服务读取 Windows 当前 Wi-Fi 配置文件时的解析限制；即便密钥无法明文读取，也不再误判为未连接 Wi-Fi 而空占网卡断网，同时补充了 Wi-Fi 继承与回落的诊断日志。 / **Concurrent Wi-Fi inheritance reads the current Windows profile more reliably and falls back cleanly instead of stranding the card offline** (#484). Relaxed profile XML key extraction in the Rust service, kept unreadable-key networks visible to the on-demand fallback path instead of treating Wi-Fi as disconnected, and added `Wi-Fi:` diagnostic log lines.
+- **主界面、发送窗口或访达窗口已在前台时，不再重复弹出 Windows 系统通知**（[#481](https://github.com/zheznanohana/nekodrop/issues/481)，感谢 @loikuan 的建议）。 / **Suppress redundant Windows transfer toast notifications while the main radar, send, or Finder window is active in the foreground** (#481, thanks @loikuan).
+
+## v3.1.3 (Stable / 稳定版)
+
+> 替代 v3.1.2，保留其互传联盟修复，可直接覆盖安装。/ Replaces v3.1.2 and includes its Android Share (MTA) fixes. Install over your current version to upgrade.
+
+- **iPhone 没有回应时，不再反复打断连接**（[#478](https://github.com/zheznanohana/nekodrop/issues/478)，感谢 @yamabuki-saaya 的日志）：v3.1.1 已经让 nekodrop 在更换无线地址无效时逐次拉长间隔，但 iPhone 只要回一两帧就会重新计时，实际上仍然每 15 秒换一次。现在要真正连通才会重新计时。 / **An iPhone that does not answer no longer has its connection attempts broken again and again** (#478, thanks @yamabuki-saaya for the logs). v3.1.1 made nekodrop wait longer each time a new wireless address did not help, but a frame or two from the iPhone reset that wait, so the address still changed every 15 seconds. Now only a real exchange resets it.
+
+---
+
+## v3.1.2 (Withdrawn / 已撤回，请使用 v3.1.3)
+
+> 新的稳定版，替代 `v3.0.8`，包含 `v3.0.9`–`v3.1.1` 的全部改动。直接覆盖安装即可升级，设置、接收目录和 AirDrop 身份都会保留。用互传联盟和 OPPO、一加、真我手机传文件的，请务必更新。 / New **Stable**, superseding `v3.0.8`, with everything from `v3.0.9`–`v3.1.1`. It installs over your current version and keeps settings, the receive folder and the AirDrop identity. If you share files with OPPO, OnePlus or realme phones, please update.
+
+**v3.1.1 之后新增 / New since v3.1.1**
+- **修好互传联盟：和 OPPO、一加、真我手机又能互相传文件了**（3.0.6 换成 Rust 引擎后出现的问题） / **Android Share (MTA) works with OPPO, OnePlus and realme phones again, in both directions** (broken since the Rust engine in 3.0.6)
+  - **电脑发到手机**：手机停在「正在连接」，电脑停在「等待接受」。手机要先收到一小段测速数据才会继续，新引擎漏发了；现在会发，手机没有回报测速结果也照样继续。 / **PC to phone**: the phone stayed on "connecting" and the PC on "Waiting…". The phone first expects a short speed test, which the new engine never sent. It is sent again, and a phone that does not report a result no longer holds things up.
+  - **手机发到电脑**：点了接受以后马上失败。手机边打包边发送，没有事先写明总大小，新引擎因此拒收；现在可以正常接收。 / **Phone to PC**: the transfer failed right after you accepted it. The phone packs the files while it sends them and does not state the total size first, which the new engine refused. It is accepted now.
+  - 发送更稳：蓝牙通知丢了一次会继续重发；取消后马上重发，会先等手机空出来，不再立刻提示忙。 / More reliable sending: a lost Bluetooth write is repeated, and sending again right after a cancel waits for the phone instead of failing as busy.
+
+**自 v3.0.8 以来：主要改动 / Since v3.0.8: main changes**
+- **AirDrop 可以收发 8 GB 及以上的文件**（[#476](https://github.com/zheznanohana/nekodrop/issues/476)，感谢 @caixiaohu1641687398）：两台电脑之间传，双方都要更新到 v3.0.9 或更高版本。 / **AirDrop sends and receives files of 8 GB and more** (#476, thanks @caixiaohu1641687398). Between two PCs, both need v3.0.9 or later.
+- **新支持 Intel BE211（`8086:E440`，Panther Lake 笔记本，Wi-Fi 7，实验性）**（[#477](https://github.com/zheznanohana/nekodrop/pull/477)，感谢 @Kaleidoscope-C）。 / **New: Intel BE211 (`8086:E440`, Panther Lake laptops, Wi-Fi 7, experimental)** (#477, thanks @Kaleidoscope-C).
+- **再次打开窗口时 AirDrop 引擎不再崩溃，找设备更快**：刚唤醒的 iPhone 断开第一次连接后，0.15 秒就会重试。 / **The AirDrop engine no longer crashes when the window is opened again, and devices are found sooner**: an iPhone that was just woken and drops the first connection is tried again after 0.15 s.
+- **向 iPhone 发送时更少中途断开；AX201（SoF/HR2）固定到 44 信道时不再卡住发送**（[#478](https://github.com/zheznanohana/nekodrop/issues/478)，感谢 @yamabuki-saaya 和 @5k7p6zh9sc-commits）。 / **Sending to an iPhone is interrupted less often, and AX201 (SoF/HR2) no longer stalls when pinned to channel 44** (#478, thanks @yamabuki-saaya and @5k7p6zh9sc-commits).
+- **MT7921 / MT7922：电脑睡眠唤醒后，无线网卡不再停在 Code 10**（[#474](https://github.com/zheznanohana/nekodrop/issues/474)，感谢 @99BA339）。 / **MT7921 / MT7922: the Wi-Fi card no longer ends up with Code 10 after the PC wakes from sleep** (#474, thanks @99BA339).
+- **登录 Apple ID 时能收到短信验证码**（[#421](https://github.com/zheznanohana/nekodrop/issues/421)，感谢 @PotatoesCandy）。 / **Apple ID sign-in can get its code by text message again** (#421, thanks @PotatoesCandy).
+- **电脑改名后，其他设备看到的名称会跟着变**（[#479](https://github.com/zheznanohana/nekodrop/issues/479)，感谢 @shaliuxin）：手动填过的名称不变。 / **The name other devices see follows the PC name** (#479, thanks @shaliuxin). A name you typed yourself stays.
+
+## v3.1.1 (Preview / 预览版)
+
+- **MT7921 / MT7922：电脑睡眠唤醒后，无线网卡不再停在 Code 10**（[#474](https://github.com/zheznanohana/nekodrop/issues/474)，感谢 @99BA339）：睡眠时网卡断过电，nekodrop 唤醒后没法正常关闭它，就直接还给了 Windows，于是设备管理器报 Code 10，Wi-Fi 和蓝牙都不能用。现在会先重启一次网卡设备，再交还给 Windows。 / **MT7921 / MT7922: the Wi-Fi card no longer ends up with Code 10 after the PC wakes from sleep** (#474, thanks @99BA339). The card lost power during sleep, nekodrop could not shut it down properly on wake, and Windows got it back in that state: Code 10 in Device Manager, no Wi-Fi or Bluetooth. nekodrop now restarts the device when it hands the card back.
+- **向 iPhone 发送时更少中途断开**（[#478](https://github.com/zheznanohana/nekodrop/issues/478)，感谢 @yamabuki-saaya）：iPhone 传输途中会离开几秒再回来，nekodrop 等 6 秒没有回应就更换自己的无线地址，正在传的文件也就断了。现在会等 15 秒；如果换了地址对方仍不回应，之后更换的间隔会越来越长，不再反复打断连接。 / **Sending to an iPhone is interrupted less often** (#478, thanks @yamabuki-saaya). An iPhone can leave for a few seconds during a transfer. After 6 seconds without an answer, nekodrop changed its own wireless address, which ended the transfer. It now waits 15 seconds, and when a new address brings no answer either, it changes it less and less often instead of breaking connection attempts again and again.
+- **登录 Apple ID 时能收到短信验证码**（[#421](https://github.com/zheznanohana/nekodrop/issues/421)，感谢 @PotatoesCandy）：用短信验证的账号会提示「HTTP 405」，收不到短信。现在改用 Apple 当前的地址请求短信；还是发不出来时，可以改用苹果设备上显示的验证码继续登录。 / **Apple ID sign-in can get its code by text message again** (#421, thanks @PotatoesCandy). Accounts that verify by text message failed with "HTTP 405". nekodrop now asks at the address Apple uses today, and if no message can be sent, sign-in continues with a code from one of your Apple devices.
+- **电脑改名后，其他设备看到的名称会跟着变**（[#479](https://github.com/zheznanohana/nekodrop/issues/479)，感谢 @shaliuxin）：以前「本机显示名称」在第一次运行时就固定了，之后给电脑改名，或者把设置复制到另一台电脑，显示的还是旧名称。现在没有手动改过的名称会跟随 Windows；清空名称框再保存，也会恢复成电脑名。 / **The name other devices see follows the PC name** (#479, thanks @shaliuxin). "Device name" was fixed at the first run, so renaming the PC or copying the settings to another PC kept the old name. A name you have not typed yourself now follows Windows, and saving an empty name box goes back to the PC name.
+
+## v3.1.0 (Preview / 预览版)
+
+- **修好再次打开窗口时 AirDrop 引擎崩溃的问题，找设备更快**：换成新引擎后，搜索停止一段时间再打开窗口，引擎会崩溃并自动重启，每次要多等 3～4 秒，那几秒也收不到文件。现在不再崩溃，打开窗口马上开始搜索。 / **Fixed an AirDrop engine crash when the window is opened again; devices are found sooner.** With the new engine, opening the window some time after a search had ended crashed it. It restarted by itself, but that added 3–4 seconds each time, and nothing could be received meanwhile. It no longer crashes, and the search starts at once.
+- **刚唤醒的 iPhone 出现得更快**：iPhone 被唤醒后常会断开第一次连接。现在会在 0.15 秒后重试，以前大多要等 2.5 秒以上。 / **An iPhone that was just woken shows up sooner.** It often drops the first connection. nekodrop now retries after 0.15 s; before, it usually waited 2.5 s or more.
+- **AX201（SoF/HR2，`8086:7AF0` / `8086:7A70`，子系统 `00748086`）固定到 44 信道时不再卡住发送**（[#478](https://github.com/zheznanohana/nekodrop/issues/478)，感谢 @5k7p6zh9sc-commits）：这款网卡在 5 GHz 用 80 MHz 会停止发送，之前只在 149 信道自动改用 20 MHz，现在 44 信道也一样。 / **AX201 (SoF/HR2, `8086:7AF0` / `8086:7A70`, subsystem `00748086`) no longer stops sending when pinned to channel 44** (#478, thanks @5k7p6zh9sc-commits). This card stalls at 80 MHz on 5 GHz. It already switched to 20 MHz on channel 149, and now does so on 44 too.
+
+## v3.0.9 (Preview / 预览版)
+
+- **AirDrop 可以收发 8 GB 及以上的文件**（[#476](https://github.com/zheznanohana/nekodrop/issues/476)，感谢 @caixiaohu1641687398）：以前发送时会提示文件太大，iPhone 或 Mac 发来的也收不下。现在和苹果设备一样，有文件达到 8 GB 就换用另一种打包格式，没有单个文件的大小上限，对方有足够的空间就行。两台电脑之间传，双方都要更新到这个版本；小文件的传输方式不变。 / **AirDrop sends and receives files of 8 GB and more** (#476, thanks @caixiaohu1641687398). Sending one used to be refused as too large, and one from an iPhone or Mac could not be received. nekodrop now does what Apple devices do and switches to another archive format once a file reaches 8 GB, so there is no size limit for a single file as long as the receiver has the space. Between two PCs, both need this version. Smaller files are sent as before.
+- **新支持 Intel BE211（`8086:E440`，Panther Lake 笔记本，Wi-Fi 7，实验性）**（[#477](https://github.com/zheznanohana/nekodrop/pull/477)，感谢 @Kaleidoscope-C）：可以同时连 Wi-Fi，也可以按需使用。与 iPhone 16 Pro 实测，发送峰值 24.6 MB/s、持续 18 MB/s 以上，接收 23.8 MB/s。Lunar Lake 笔记本上的 BE211（`8086:A840`）仍不支持。 / **New: Intel BE211 (`8086:E440`, Panther Lake laptops, Wi-Fi 7, experimental)** (#477, thanks @Kaleidoscope-C), Concurrent or On demand. Measured with an iPhone 16 Pro: sending peaks at 24.6 MB/s and holds 18 MB/s or more, receiving reaches 23.8 MB/s. The BE211 in Lunar Lake laptops (`8086:A840`) is still not supported.
+
+## v3.0.8 (Stable / 稳定版)
+
+> 新的稳定版，替代 `v3.0.3`，包含 `v3.0.4`–`v3.0.7` 的全部改动。直接覆盖安装即可升级，设置、接收目录和 AirDrop 身份都会保留。装过 `v3.0.5-alpha` 或 `v3.0.6` 的请务必更新。 / New **Stable**, superseding `v3.0.3`, with everything from `v3.0.4`–`v3.0.7`. It installs over your current version and keeps settings, the receive folder and the AirDrop identity. If you installed `v3.0.5-alpha` or `v3.0.6`, please update.
+
+**v3.0.7 之后新增 / New since v3.0.7**
+- **切回一直开着的发送窗口时，会重新唤醒 iPhone**：iPhone 只对新出现的蓝牙信号有反应，窗口开久了，锁过屏的手机可能一直不出现。现在切回窗口时，如果没有列出 Apple 设备，就重新发一次。 / **Returning to a send window that stayed open wakes the iPhone again**: an iPhone answers only a Bluetooth signal that has just appeared, so one that had been locked could stay missing from a window left open. Coming back to the window now sends a new signal when no Apple device is listed.
+- **iPhone 没收到第一个信号时，会自动补发**：手机收到信号后通常 3～5 秒就出现，错过了却可能要等一分钟以上。现在 8 秒还没找到 Apple 设备就再发一次，每次打开窗口最多补两次，不会在后台反复发送。 / **The signal is sent again when an iPhone misses it**: an iPhone that hears it usually appears within 3 to 5 seconds, but one that missed it could take over a minute. Now it is sent again if no Apple device is found within 8 seconds, at most twice each time a window opens, never repeatedly in the background.
+
+**自 v3.0.3 以来：升级前请注意 / Since v3.0.3: before you update**
+- **不再支持用 Python 脚本启动的插件**：nekodrop 不再自带 Python，插件里的启动程序必须是 `.exe`。已装的 Python 插件升级后不会加载，设置的商店页会显示提示，请向作者获取新版。开发者可参考[模块制作指南](https://github.com/zheznanohana/nekodrop/blob/main/docs/MODULE-GUIDE.md)。 / **Plugins that start from a Python script are no longer supported**: nekodrop no longer ships Python, so the program inside a plugin must be an `.exe`. Python plugins you already have will not load after the update, and the Store page in Settings says so; ask the author for a new version. Developers can follow the [module guide](https://github.com/zheznanohana/nekodrop/blob/main/docs/MODULE-GUIDE.md).
+
+**自 v3.0.3 以来：主要改动 / Since v3.0.3: main changes**
+- **传输协议和网卡服务全部改用 Rust**（[#460](https://github.com/zheznanohana/nekodrop/pull/460)，感谢 @Futaoj）：安装包不再携带 Python 运行时和旧版 .NET 服务。 / **Transfer protocols and the Wi-Fi service now run on Rust** (#460, thanks @Futaoj). The installer no longer carries the Python runtime or the old .NET service.
+- **新支持 Realtek RTL8822CE（`10EC:C822`，实验性）**（[#462](https://github.com/zheznanohana/nekodrop/pull/462)、[#437](https://github.com/zheznanohana/nekodrop/issues/437)，感谢 @mitang-tal）：按需接管，可以和 iPhone 双向 AirDrop，传完把网卡交还给 Windows。 / **New card: Realtek RTL8822CE (`10EC:C822`, experimental)** (#462, #437, thanks @mitang-tal): on demand, AirDrop both ways with an iPhone, then the card goes back to Windows.
+- **交还网卡后回到原来的 Wi-Fi**（[#473](https://github.com/zheznanohana/nekodrop/issues/473)，感谢 @yuchengzhu24）：之前可能让 Windows 去连另一个已保存、但不在附近的网络，校园网和企业网（802.1X）尤其容易遇到。 / **Windows goes back to the Wi-Fi it was on** when the card is returned (#473, thanks @yuchengzhu24). It could be sent to another saved network that was out of range, most often on campus and enterprise (802.1X) networks.
+- **发送 8 GB 及以上的文件时直接说明原因**（[#476](https://github.com/zheznanohana/nekodrop/issues/476)，感谢 @caixiaohu1641687398），不用等对方点了接受才失败。 / **Files of 8 GB or more are refused up front, with the reason** (#476, thanks @caixiaohu1641687398), instead of failing after the receiver accepts.
+- **关闭窗口 90 秒内重新打开时，会再唤醒一次 iPhone**。 / **Reopening the window within 90 seconds of closing it wakes the iPhone again.**
+- 修复：要求 nekodrop 3.0 或更高版本的插件无法安装。 / Fixed: plugins that need nekodrop 3.0 or later could not be installed.
+- 停止服务时不再被 Windows 误报为失败；日志会记下每次启动和停止网卡的原因，以及 AirDrop 有没有带上 Apple ID 身份。 / Stopping the service is no longer reported as a failure by Windows. The logs record why the card was started or stopped, and whether AirDrop runs with the Apple ID identity.
+
+**只影响 v3.0.5-alpha 和 v3.0.6 的问题，均已修复 / Fixed, and only ever in v3.0.5-alpha and v3.0.6**
+- **选了「仅限联系人」，仍然向所有人开放接收**；登录了 Apple ID 却经常搜不到 iPhone。 / **Receiving stayed open to everyone with Contacts Only chosen**, and iPhones were often missing even with an Apple ID signed in.
+- 每隔约 40 秒断一次网（仅 v3.0.5-alpha）。 / The network dropped about every 40 seconds (v3.0.5-alpha only).
+
+**贡献者 / Contributors**
+
+- [@Futaoj](https://github.com/Futaoj)：Rust 重构 / the Rust rewrite（#460）。
+- [@mitang-tal](https://github.com/mitang-tal)：#462、#475。
+
+## v3.0.7 (Preview / 预览版)
+
+- **修复登录了 Apple ID 却经常搜不到 iPhone**：v3.0.5-alpha 和 v3.0.6 到错误的文件夹里找 Apple ID 身份，AirDrop 实际上没有带身份运行。iPhone 的「所有人」10 分钟后会变回「仅限联系人」，之后就不再回应这台电脑，要在手机上重新开关 AirDrop 才会出现。 / **Fixed iPhones often missing even with an Apple ID signed in**: v3.0.5-alpha and v3.0.6 looked for the Apple ID identity in the wrong folder, so AirDrop ran without it. An iPhone goes from Everyone back to Contacts Only after 10 minutes, and from then on it ignored this PC until AirDrop was switched off and on again on the phone.
+- **修复「仅限联系人」接收不起作用**：同一个原因，这两个版本选了「仅限联系人」后，仍然会向所有人开放接收。用了这个选项的请尽快更新。 / **Fixed receiving from Contacts Only**: for the same reason, these two versions stayed open to everyone with that option chosen. If you use it, please update soon.
+- `engine.log` 会写明 AirDrop 启动时有没有带上 Apple ID 身份。 / `engine.log` says whether AirDrop started with the Apple ID identity.
+
+## v3.0.6 (Preview / 预览版)
+
+> Rust 重构版的第一个预览版，包含测试版 v3.0.5-alpha 的全部改动，并修复它的问题。装过 v3.0.5-alpha 的请务必更新。 / The first preview of the Rust rewrite, with everything in v3.0.5-alpha and fixes for it. If you installed v3.0.5-alpha, please update.
+
+- **修复 v3.0.5-alpha 每隔约 40 秒断一次网**：服务把网卡的统计信息当成了 Wi-Fi 状态，以为没连上，于是反复扫描、重连、重启网卡；Wi-Fi 窗口也一直显示「正在连接」和一长串英文。 / **Fixed the network dropping about every 40 seconds in v3.0.5-alpha**: the service read the radio's statistics as the Wi-Fi state, thought Wi-Fi was down, and kept scanning, joining and restarting the card. The Wi-Fi window also stayed on "Connecting" with a long line of raw text.
+- **交还网卡后回到原来的 Wi-Fi**（[#473](https://github.com/zheznanohana/nekodrop/issues/473)，感谢 @yuchengzhu24）：之前可能让 Windows 去连另一个已保存、但不在附近的网络，校园网和企业网（802.1X）尤其容易遇到。 / **Windows goes back to the Wi-Fi it was on** when the card is returned (#473, thanks @yuchengzhu24). It could be sent to another saved network that was out of range, most often on campus and enterprise (802.1X) networks.
+- **发送 8 GB 及以上的文件时直接说明原因**（[#476](https://github.com/zheznanohana/nekodrop/issues/476)，感谢 @caixiaohu1641687398）：AirDrop 发送用的打包格式放不下这么大的单个文件，之前要等对方点了接受才失败。 / **Files of 8 GB or more are refused up front, with the reason** (#476, thanks @caixiaohu1641687398). The archive format used for AirDrop sends cannot hold one, and the send used to fail only after the receiver accepted.
+- **诊断报告重新包含网卡服务的日志**：v3.0.5-alpha 没有写这份日志。现在还会记下每次启动和停止网卡的原因。 / **Diagnostic reports include the Wi-Fi service's log again**, which v3.0.5-alpha did not write. It now also records why the card was started or stopped.
+- **重新打开窗口时会再唤醒一次 iPhone**：iPhone 锁过屏后，在关闭窗口 90 秒内重新打开，nekodrop 以前不会重新发蓝牙唤醒信号，手机可能一直不出现，现在会发。如果亮屏后仍搜不到，把窗口关掉再打开一次。 / **Reopening the window wakes the iPhone again**: if you reopened it within 90 seconds of closing it, no new Bluetooth wake signal was sent, so an iPhone that had been locked could stay missing. Now one is sent. If the phone is unlocked and still missing, close and reopen the window.
+- `engine.log` 重新记录 AirDrop 找到和丢失设备的事件。 / `engine.log` records AirDrop devices appearing and leaving again.
+- 停止服务时不再被 Windows 误报为失败。 / Stopping the service is no longer reported as a failure by Windows.
+- RTL8822CE：去掉每 2 秒写一行的调试日志（[#475](https://github.com/zheznanohana/nekodrop/pull/475)，感谢 @mitang-tal）。 / RTL8822CE: removed a debug line written to the log every 2 seconds (#475, thanks @mitang-tal).
+
+**贡献者 / Contributors**
+
+- [@Futaoj](https://github.com/Futaoj)：Rust 重构 / the Rust rewrite（#460）。
+- [@mitang-tal](https://github.com/mitang-tal)：#475。
+
+## v3.0.5-alpha (Alpha / 测试版)
+
+- Windows：桌面端通过 Rust 守护进程启动协议工作进程。安装包不再携带 Python 运行时、Python 桥接脚本或旧版 .NET 服务，不提供旧引擎回退。
+- 华为分享、互传联盟、小米扫码及小米账号互传迁移至 Rust。小米账号登录和授权仍由 Windows 界面负责。感谢 @Futaoj 完成 Rust 重构的主体工作（[#460](https://github.com/zheznanohana/nekodrop/pull/460)）。
+- **插件：不再支持用 Python 脚本启动的插件。** 安装包格式仍是 `.nekoplugin`，但里面的启动程序必须是 `.exe`（用什么语言编写都可以），因为 nekodrop 不再自带 Python。已装的 Python 插件升级后不会加载，设置的商店页会显示提示，请向作者获取新版。插件改由 Rust 核心统一管理，每个插件由独立的 `PluginHost` 进程启动，仍在沙盒中运行。开发者可参考改用 Rust 编写的 Folder Drop 示例和[模块制作指南](docs/MODULE-GUIDE.md)。
+- 修复：要求 nekodrop 3.0 或更高版本的插件无法安装。
+- Windows now uses daemon-managed Rust workers without a bundled Python runtime, legacy bridge, or service fallback. Thanks to @Futaoj for the bulk of the Rust rewrite ([#460](https://github.com/zheznanohana/nekodrop/pull/460)).
+- **Plugins: plugins that start from a Python script are no longer supported.** Packages are still `.nekoplugin` files, but the program inside must be an `.exe` (written in any language), because nekodrop no longer ships Python. Python plugins you already have will not load after the update, and the Store page in Settings says so; ask the author for a new version. The Rust core now manages plugins, and each one is started by its own `PluginHost` process, still inside the sandbox. Developers can start from the Folder Drop sample, now written in Rust, and the [module guide](docs/MODULE-GUIDE.md).
+- Fixed: plugins that need nekodrop 3.0 or later could not be installed.
+
+## v3.0.4 (Preview / 预览版)
+
+> 稳定版 v3.0.3 之后的第一个预览版，只在打开「包括预览版」时推送。 / The first preview after the v3.0.3 stable release, offered only when preview updates are on.
+
+- **新支持 Realtek RTL8822CE（`10EC:C822`，实验性）**（[#462](https://github.com/zheznanohana/nekodrop/pull/462)、[#437](https://github.com/zheznanohana/nekodrop/issues/437)，感谢 @mitang-tal）：按需接管，可以和 iPhone 双向 AirDrop，传完把网卡交还给 Windows。这张卡还没有帧聚合，速度会低于 RTL8852 系列。 / **New card: Realtek RTL8822CE (`10EC:C822`, experimental)** (#462, #437, thanks @mitang-tal): on demand, AirDrop both ways with an iPhone, then the card goes back to Windows. It has no frame aggregation yet, so it is slower than the RTL8852 cards.
+
+**贡献者 / Contributors**
+
+- [@mitang-tal](https://github.com/mitang-tal)：#462。
+
+## v3.0.3 (Stable / 稳定版)
+
+> 新的稳定版，替代 `v2.9.0`，包含 `v2.9.1`–`v3.0.1` 的全部改动，主要内容列在下面，细节见 [CHANGELOG.md](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)。直接覆盖安装即可升级，设置、接收目录和 AirDrop 身份都会保留。测试版 `v3.0.2-alpha` 里的 Rust 后端不在这一版里。 / New **Stable**, superseding `v2.9.0`, with everything from `v2.9.1`–`v3.0.1`. The main changes are below; details are in CHANGELOG.md. It installs over your current version and keeps settings, the receive folder and the AirDrop identity. The Rust backend from the `v3.0.2-alpha` test build is not part of this release.
+
+**v3.0.1 之后新增的修复 / New since v3.0.1**
+- **修复部分中国大陆 Apple ID 读不到 iCloud 通讯录**（[#457](https://github.com/zheznanohana/nekodrop/issues/457)，感谢 @Kaidi5 的排查）：Apple 有时给出一个无法解析的通讯录服务器地址，登录成功后联系人数量仍是 0。现在会自动改用同一台服务器的 `icloud.com.cn` 地址。 / **Fixed iCloud contacts not loading for some mainland China Apple IDs** (#457, thanks @Kaidi5 for the analysis): Apple can name a contacts server whose address does not resolve, so sign-in worked but no contacts were read. nekodrop now tries the same server at its `icloud.com.cn` address.
+
+**自 v2.9.0 以来：AirDrop / Since v2.9.0: AirDrop**
+- **全新的原生 AirDrop 引擎，传输提速约 30%**：同一个 846 MB 文件、同一台 iPhone，从 57.3 提高到 74.6 MB/s，启动更快，占用的内存和 CPU 更少。 / **A new native AirDrop engine, about 30% faster**: the same 846 MB file to the same iPhone went from 57.3 to 74.6 MB/s, with a faster start and less memory and CPU use.
+- **「保持原格式」时，iPhone 直接发 HEIC 和 HEVC 原片**（[#444](https://github.com/zheznanohana/nekodrop/pull/444)，感谢 @eitelkeit0708），不再先转成 JPEG 和 H.264。 / **With "keep original format", iPhones send HEIC and HEVC as they are** (#444, thanks @eitelkeit0708) instead of converting to JPEG and H.264 first.
+- **发图片时对方能看到缩略图**（[#436](https://github.com/zheznanohana/nekodrop/pull/436)，感谢 @eitelkeit0708），**收到的文件可以保留原来的时间**（[#392](https://github.com/zheznanohana/nekodrop/pull/392)，感谢 @mihomoQ，默认关闭）。 / **Outgoing images carry a thumbnail** (#436, thanks @eitelkeit0708), and **received files can keep their original dates** (#392, thanks @mihomoQ; off by default).
+- **接收时不再被后台搜索和蓝牙广播拖慢**（[#446](https://github.com/zheznanohana/nekodrop/pull/446)、[#393](https://github.com/zheznanohana/nekodrop/issues/393)，感谢 @eitelkeit0708 和 @YiHoooong）。 / **Background discovery and the Bluetooth beacon no longer slow down a receive** (#446, #393, thanks @eitelkeit0708 and @YiHoooong).
+- **修复 iOS 26/27 上部分 iPhone 突然收发不了**（[#440](https://github.com/zheznanohana/nekodrop/pull/440)、[#231](https://github.com/zheznanohana/nekodrop/issues/231)，感谢 @eitelkeit0708）。 / **Fixed some iPhones on iOS 26/27 suddenly not sending or receiving** (#440, #231, thanks @eitelkeit0708).
+
+**自 v2.9.0 以来：网卡 / Since v2.9.0: cards**
+- **MT7922 / RZ616 升为 Diamond（钻石）**（[#387](https://github.com/zheznanohana/nekodrop/pull/387)，感谢 @YiHoooong）：实测发送 47.8 MB/s、接收 41.5 MB/s。 / **MT7922 / RZ616 moves to Diamond** (#387, thanks @YiHoooong): measured at 47.8 MB/s sending and 41.5 MB/s receiving.
+- **Intel BE200 可以边上网边 AirDrop**（[#438](https://github.com/zheznanohana/nekodrop/pull/438)、[#439](https://github.com/zheznanohana/nekodrop/pull/439)，感谢 @Anira-Dev）：跨信道最高 25.8 MB/s，Wi-Fi 不掉线。 / **Intel BE200 runs AirDrop beside Wi-Fi** (#438, #439, thanks @Anira-Dev): up to 25.8 MB/s across channels without dropping Wi-Fi.
+- **新支持 Panther Lake 笔记本上的 AX211**（[#428](https://github.com/zheznanohana/nekodrop/pull/428)，感谢 @zero1025）和 **TP-Link RTL8832CU USB 网卡**（实验性，[#391](https://github.com/zheznanohana/nekodrop/pull/391)，感谢 @imReker）。 / **New cards**: the AX211 in Panther Lake laptops (#428, thanks @zero1025) and the TP-Link RTL8832CU USB adapter (experimental, #391, thanks @imReker).
+- **网卡卡住时更容易恢复**：5 GHz 信道反复卡住时自动改用 6 信道（[#286](https://github.com/zheznanohana/nekodrop/issues/286)，感谢 @hq999999）；MT7921 / MT7922 完全收不到信号时会提示怎么做（[#403](https://github.com/zheznanohana/nekodrop/issues/403)，感谢 @teamnils）。 / **Better recovery from a stuck card**: AirDrop moves to channel 6 when a 5 GHz channel keeps stalling (#286, thanks @hq999999), and an MT7921 / MT7922 that hears nothing says what to do (#403, thanks @teamnils).
+
+**自 v2.9.0 以来：上网、登录和其他 / Since v2.9.0: Wi-Fi, sign-in and the rest**
+- **Apple ID 登录更可靠**（[#421](https://github.com/zheznanohana/nekodrop/issues/421)）：Apple 服务器出错或证书服务器断线时自动重试，不用再输一遍密码和验证码。 / **More reliable Apple ID sign-in** (#421): server errors and dropped certificate requests are retried without asking for the password and code again.
+- **用过 VPN 之后，不再出现「Wi-Fi 已连接但网页打不开」**；按需模式传完文件后，**网络唤醒设置不再被清掉**（[#412](https://github.com/zheznanohana/nekodrop/issues/412)，感谢 @JiPengLin）。 / **No more "connected, but no page opens" after using a VPN**, and **Wake-on-LAN settings survive an on-demand transfer** (#412, thanks @JiPengLin).
+- **装了 Hyper-V 或 ZeroTier 时，安卓互传能连上电脑**（[#407](https://github.com/zheznanohana/nekodrop/issues/407)，感谢 @s793016）；**AltServer、iTunes Wi-Fi 同步等局域网发现不再失灵**（[#411](https://github.com/zheznanohana/nekodrop/pull/411)，感谢 @pedestrian139）。 / **Android Share reaches the PC with Hyper-V or ZeroTier installed** (#407, thanks @s793016), and **LAN discovery for AltServer and iTunes Wi-Fi sync works again** (#411, thanks @pedestrian139).
+- **LocalSend 来件默认要你确认**（[#415](https://github.com/zheznanohana/nekodrop/pull/415)，感谢 @charleszhang309）；**修复更新包下载完、程序却还停在旧版本**。 / **LocalSend offers ask first by default** (#415, thanks @charleszhang309), and **an update can no longer download and leave the old version installed**.
+
+**贡献者 / Contributors**
+
+- 感谢 @Futaoj 的 v3 后端重构，以及上面提到的每一位。 / Thanks to @Futaoj for the v3 backend refactor, and to everyone named above.
+
+## v3.0.2-alpha (Alpha / 测试版)
+
+> **特殊测试版**：应用内更新不会推送这个版本，需要手动下载安装。覆盖安装 v3.0.1 即可升级，设置、接收目录与 AirDrop 身份全部保留。 / **Special test build**: the in-app updater does not offer this build; download and install it manually. Installs over v3.0.1 in place while preserving settings, the receive folder, and AirDrop identity.
+
+- **Rust 后端重构合集（[#460](https://github.com/zheznanohana/nekodrop/pull/460)）**：
+  - **Rust 服务完整化与切换就绪（[#459](https://github.com/zheznanohana/nekodrop/pull/459)、[#465](https://github.com/zheznanohana/nekodrop/pull/465)）**：移植 Windows WLAN/站点网络（`wlan`/`wlan_backup`/`wlan_ipv4`/`wlan_wake`/`tap_net`/`station_dns`）与 Supervisor 完整编排；补齐 `--dump-radio-launches`（与 C# 逐行一致）、`--give-back` 与 `--status` CLI；`install.ps1` 新增 `-UseRustService`（及 `NEKODROP_USE_RUST_SERVICE=1`）可选切换开关。 / **Full Rust service & cutover readiness** (#459, #465): ported Windows WLAN/station networking and full Supervisor orchestration; added `--dump-radio-launches` (line-identical with C#), `--give-back`, and `--status` modes; added `-UseRustService` / `NEKODROP_USE_RUST_SERVICE=1` opt-in cutover in `install.ps1`.
+  - **共享传输层与原生协议插件（[#458](https://github.com/zheznanohana/nekodrop/pull/458)、[#466](https://github.com/zheznanohana/nekodrop/pull/466)）**：抽离共享 `nekodrop-transfer` crate，新增原生 Rust 协议引擎 `nekodrop-localsend`、`nekodrop-huaweishare`（CoAP UDP 5684 + P-256/AES-256-GCM + DFile TCP）与 `nekodrop-quickshare`（UKEY2 P-256 + Nearby Connections Protobuf + mDNS + BT 回环代理）。 / **Shared transfer layer & native Rust protocol plugins** (#458, #466): extracted shared `nekodrop-transfer` crate and added native Rust `nekodrop-localsend`, `nekodrop-huaweishare`, and `nekodrop-quickshare` engines.
+  - **发布优化、退役清理与防漂移门禁（[#456](https://github.com/zheznanohana/nekodrop/pull/456)、[#464](https://github.com/zheznanohana/nekodrop/pull/464)）**：优化 Rust Release 编译配置（thin LTO / strip），清理已退役的 C# `app/flclash-link/`、`scripts/patch-engine.py`、`installer/airdrop-beacon.ps1`；补齐 `iwxradio/radio.json` 中的 `8086:E440` 并在 `nekodrop-cli verify-manifests` 增加跨源硬件清单一致性校验；清零全 workspace `clippy -D warnings` 并加固生产锁抗 poison。 / **Release/CI optimization, legacy cleanup & drift guards** (#456, #464): optimized release profile, removed retired legacy assets, added `8086:E440` to `iwxradio/radio.json` with cross-source PCIe validation in `nekodrop-cli verify-manifests`, resolved all workspace clippy warnings, and hardened production mutex poison handling.
+
+## v3.0.1 (Preview / 预览版)
+
+> 应用内更新会推送这个版本。从 v2.9.8 或 v3.0.0-alpha 直接升级，设置、接收目录和 AirDrop 身份都会保留。 / The in-app updater offers this build. It upgrades v2.9.8 and v3.0.0-alpha in place and keeps settings, the receive folder and the AirDrop identity.
+
+- **原生 Rust AirDrop 引擎转为预览版**：v3.0.0-alpha 的新引擎（传输提速约 30%）随应用内更新推送给预览通道。 / **The native Rust AirDrop engine moves to Preview**: the v3.0.0-alpha engine (about 30% faster transfers) now reaches the preview channel through the in-app updater.
+- **「保持原格式」时，iPhone 直接发 HEIC 和 HEVC 原片**（[#444](https://github.com/zheznanohana/nekodrop/pull/444)）。接收端改为声明 Apple 的媒体能力 v3，iOS 不再先把照片转成 JPEG、视频转成 H.264。大视频准备时间放宽到 120 秒；对方在开始上传前断开时，界面立刻显示失败，不用等满两分钟。 / **With "keep original format", iPhones send HEIC and HEVC as they are** (#444): the receiver advertises Apple's media capabilities v3, so iOS no longer converts photos to JPEG and videos to H.264 first. Large videos get 120 s to prepare, and a sender that leaves before uploading shows as failed at once.
+- **接收时暂停后台搜索，连不上的设备逐步放慢探测**（[#446](https://github.com/zheznanohana/nekodrop/pull/446)）。接收文件期间不再发 /Discover 抢占 AWDL 信道；对没有应答的设备按 2、8、20、60 秒退避，对方换地址或端口、蓝牙重新唤醒后立即恢复。awdld 在接收突发时也会公平地回 ACK。 / **Background discovery pauses while receiving, and silent peers are probed less often** (#446): no /Discover competes with an upload for the AWDL channel, unanswered peers back off at 2, 8, 20 and 60 s, and a new address or port or a Bluetooth wake resets that. awdld also keeps ACKs fair during receive bursts.
+- **修复 iOS 26/27 的 Apple N1 单播黑洞**（[#440](https://github.com/zheznanohana/nekodrop/pull/440)，[#231](https://github.com/zheznanohana/nekodrop/issues/231)）。awdld 能察觉并自行恢复；网卡在同一个接口上换 MAC 时，AirDrop 原地换用新地址并重新广播，接收端口和进行中的连接都保留，正在进行的搜索和发送会在新地址上重试。 / **Fixed the Apple N1 unicast black hole on iOS 26/27** (#440, #231): awdld detects and recovers from it, and when the adapter rotates its MAC on the same interface, AirDrop switches to the new address in place, re-announces it, keeps the receive port and open connections, and retries discovery and sends on the new address.
+- **MediaTek 多设备 AWDL**（[#445](https://github.com/zheznanohana/nekodrop/pull/445)）：mtkradio 按设备分别记录序号和块确认状态，ADDBA 应答受控，接收卡住时自适应恢复。 / **MediaTek multi-peer AWDL** (#445): mtkradio keeps sequence and block-ack state per peer, gates ADDBA responses and recovers adaptively from receive stalls.
+- **Intel BE200 缓冲式宏 TDMA**（[#439](https://github.com/zheznanohana/nekodrop/pull/439)）：跨信道 AirDrop 最高 25.8 MB/s，Wi-Fi 不掉线；修复 `_staq` / ADDBA 卡住。 / **Intel BE200 buffered macro-TDMA** (#439): up to 25.8 MB/s cross-channel AirDrop without dropping Wi-Fi, and fixes for `_staq` / ADDBA stalls.
+
+**贡献者 / Contributors**
+
+- [@eitelkeit0708](https://github.com/eitelkeit0708)：#440、#444、#445、#446。
+- [@Anira-Dev](https://github.com/Anira-Dev)：#439。
+- [@zheznanohana](https://github.com/zheznanohana)：合并到重构后的分支，并把引擎部分移植到 Rust AirDrop 引擎。 / Merged them onto the refactored branch and ported the engine changes to the Rust AirDrop engine.
+- [@Futaoj](https://github.com/Futaoj)：v3 的后端重构（见 v3.0.0-alpha）。 / The v3 backend refactor (see v3.0.0-alpha).
+
+## v3.0.0-alpha (Alpha / 测试版)
+
+> **特殊测试版**：应用内更新不会推送这个版本，需要手动下载安装。直接覆盖安装 v2.9.8 即可升级，设置、接收目录和 AirDrop 身份（iPhone 上看到的还是同一台电脑）都会保留。 / **Special test build**: the in-app updater does not offer it; download and install it by hand. Installing over v2.9.8 upgrades in place and keeps settings, the receive folder and the AirDrop identity, so iPhones still see the same PC.
+
+**AirDrop 引擎改为原生 Rust**（@zheznanohana） / **Native Rust AirDrop engine** (@zheznanohana)
+
+- **AirDrop 传输提速约 30%。** 同一个 846 MB 文件、同一台 iPhone 实测：旧引擎（12/2）57.3 MB/s，新引擎 74.6 MB/s；当天另一次 68.8 MB/s，约快 20%。比旧版最快的一次（66.7 MB/s）快约 12%。引擎从内置 Python 换成原生程序 `nekodrop-airdrop.exe`：启动更快，传输时占用的内存和 CPU 更少；蓝牙唤醒在引擎内直接完成，不再另外启动 PowerShell。 / **AirDrop transfers about 30% faster.** The same 846 MB file to the same iPhone went from 57.3 MB/s on the old engine to 74.6 MB/s (another run that day: 68.8 MB/s, about 20% faster), about 12% above the old engine's best run (66.7 MB/s). The engine moves from the bundled Python to the native `nekodrop-airdrop.exe`: it starts faster and uses less memory and CPU while transferring, and the Bluetooth wake beacon runs inside the engine instead of a separate PowerShell process.
+- **v2.9.8 的 AirDrop 功能全部保留**：仅限联系人、链接收发、Live Photo、保留原始时间戳、「保持原格式」、备用端口、发图片带缩略图（[#436](https://github.com/zheznanohana/nekodrop/pull/436)）、网卡失效后自动退避恢复（[#431](https://github.com/zheznanohana/nekodrop/issues/431)），以及 iPhone 唤醒后第一次连接被断开时的快速重试。 / **Every v2.9.8 AirDrop feature is kept**: Contacts Only, sending and receiving links, Live Photos, original timestamps, original media format, spare ports, image thumbnails (#436), backing off and recovering when the adapter stops working (#431), and the quick retry when an iPhone drops the first connection after waking.
+- **升级时清理旧的 Python 引擎文件**，Windows 防火墙改为放行新引擎（[#277](https://github.com/zheznanohana/nekodrop/issues/277) 的阻止规则清理也覆盖它）。Quick Share、华为分享和插件仍使用内置 Python。 / **Upgrades remove the old Python engine files**, and Windows Firewall allows the new engine (the #277 block-rule cleanup covers it too). Quick Share, Huawei Share and plugins still use the bundled Python.
+- 新增本地测试：`scripts\test-airdrop-loopback.py`（两个引擎在本机互传文件、缩略图和链接）和 `scripts\ci-local.ps1`（在自己的 Windows 上跑一遍 CI 的检查）。 / New local tests: `scripts\test-airdrop-loopback.py` (two engines exchange files, a thumbnail and a link on this PC) and `scripts\ci-local.ps1` (the CI checks on your own Windows machine).
+
+**后端重构**（@Futaoj） / **Backend refactor** (@Futaoj)
+
+- **拆出无界面核心**：新增 `NekoDrop.Core`（不依赖界面的业务核心）与 `NekoDrop.Contracts`（契约库），服务的 Supervisor 拆分为多个模块。 / **Headless core**: added `NekoDrop.Core` (business logic with no UI dependency) and `NekoDrop.Contracts`, and split the service's Supervisor into modules.
+- **插件协议**：NPP-Radio v1（无线后端插件）与 NPP-User v3（用户态插件）规范，附 JSON Schema 和 Python / .NET SDK。 / **Plugin protocols**: NPP-Radio v1 (radio backends) and NPP-User v3 (user plugins), with JSON Schemas and Python / .NET SDKs.
+- **网卡层**：各款网卡后端共用的 C++ 库 `radiocommon`，每款网卡一份 `radio.json` 描述；RTL8832CU（USB）的 WinUSB 驱动包。 / **Radios**: the shared C++ library `radiocommon` with a `radio.json` manifest per card, and the WinUSB driver package for the RTL8832CU (USB).
+- **Rust 后端工作区**：Clash 出站联动改由原生 `nekodrop-flclash-link.exe` 负责（支持 FlClash、Clash Verge Rev 与独立 Clash）；随安装包附带诊断工具 `nekodrop-cli.exe` 和实验性的 Rust 服务 `nekodrop-service-rs.exe`（目前只在构建时自检，实际运行的服务仍是 `NekoDropService.exe`）。 / **Rust backend workspace**: Clash egress handling moves to the native `nekodrop-flclash-link.exe` (FlClash, Clash Verge Rev and standalone Clash); the installer also carries the diagnostic tool `nekodrop-cli.exe` and the experimental Rust service `nekodrop-service-rs.exe` (self-tested at build time only; the running service is still `NekoDropService.exe`).
+- 移除旧的实验性内核驱动路径。 / Removed the old experimental kernel driver path.
+
+**贡献者 / Contributors**
+
+- [@Futaoj](https://github.com/Futaoj)：后端重构、插件协议与 SDK、`radiocommon` 网卡库、Rust 后端工作区与 `nekodrop-flclash-link`。 / Backend refactor, plugin protocols and SDKs, the `radiocommon` radio library, the Rust backend workspace and `nekodrop-flclash-link`.
+- [@zheznanohana](https://github.com/zheznanohana)：原生 Rust AirDrop 引擎、从 v2.9.8 的升级迁移、实测与发布。 / The native Rust AirDrop engine, the upgrade path from v2.9.8, testing and the release.
+
+## v2.9.9 (Alpha / 测试版)
+
+- **后端微内核与双插件协议架构重构（跟进主线 v2.9.8）**：移除旧内核驱动路径，抽离 `NekoDrop.Contracts` 契约库与无头核心 `NekoDrop.Core`，实现 `NPP-Radio v1` 无线电插件宿主与 `NPP-User v3` 用户态插件协议（提供 JSON Schema 及 Python / .NET / Rust SDK），并统一共享 C++ 无线电基础库 `radiocommon`。 / Backend microkernel and dual plugin protocol refactor (synced with main v2.9.8): removed legacy kernel driver paths, extracted `NekoDrop.Contracts` and headless `NekoDrop.Core`, implemented the `NPP-Radio v1` radio plugin host and `NPP-User v3` user plugin protocol (with JSON Schemas and Python / .NET / Rust SDKs), and consolidated the shared C++ `radiocommon` library.
+- **融合 Rust 后端工作区并打包发布**：正式使用原生 Rust 版 `nekodrop-flclash-link.exe` 替换原 C# Clash 出站联动进程（完整支持 `--enable`/`--disable`/`--stop` 生命周期、FlClash / Clash Verge Rev / Standalone 自动发现与租约回滚）；随安装包一并集成诊断与清单校验工具 `nekodrop-cli.exe` 及实验性 Rust 服务骨架 `nekodrop-service-rs.exe`（主服务由重构后的 C# `NekoDropService.exe` 负责实际硬件接管与子进程管理）。 / Integrated the 6-crate Rust backend workspace into the installer: replaced the C# Clash egress watcher with the native Rust `nekodrop-flclash-link.exe` (supporting `--enable`/`--disable`/`--stop`, FlClash / Clash Verge Rev / Standalone discovery, and lease rollback), and bundled `nekodrop-cli.exe` plus experimental `nekodrop-service-rs.exe` alongside the refactored C# `NekoDropService.exe`.
+
+## v2.9.8 (Preview / 预览版)
+
+- **Apple ID 验证通过后，AirDrop 证书服务器断线时可以接着领证书。** NekoDrop 会重试，并保留已经通过验证的登录状态，不用再输一遍密码和验证码。 / NekoDrop retries AirDrop certificate requests after a connection failure and resumes from the verified Apple ID session without asking for the password or verification code again.
+
+- **修复安装包下载完、程序却还停在旧版本的问题。** 安装器不再调用本机的 C# 编译器，遇到占用中的旧程序文件会先换名，再装入新文件。 / Fixed an update that could download successfully but leave the old app installed. Setup now moves locked files aside without invoking the local C# compiler.
+
+## v2.9.7 (Preview / 预览版)
+
+- **Apple ID 验证后遇到 503，在同一次登录里重试**（[#421](https://github.com/zheznanohana/nekodrop/issues/421)）。Apple 给出等待时间时会按提示重试，不再因为这类故障切换登录配置、重新跑验证。 / After Apple ID verification, retry temporary server errors within the same sign-in flow.
+- **发图片时，AirDrop 随请求带上缩略图**（[#436](https://github.com/zheznanohana/nekodrop/pull/436)）。iPhone 和 Mac 可以在接收提示中显示预览。 / AirDrop sends a thumbnail with outgoing images so the receiving device can show a preview.
+- **LocalSend 来件默认手动确认**（[#415](https://github.com/zheznanohana/nekodrop/pull/415)）。开启全局「所有人」后可自动接收；LocalSend 设备仍可作为中继目标。 / LocalSend offers require confirmation unless global auto-accept is set to Everyone. LocalSend peers remain available as relay destinations.
+- **无线启动失败时，后台重复唤醒不再打断服务的重试**（[#312](https://github.com/zheznanohana/nekodrop/pull/312)）。这一版也更新了服务通信、MediaTek radio 的退出处理和 Quick Share 蓝牙连接（[#423](https://github.com/zheznanohana/nekodrop/pull/423)）。 / Background wake requests no longer interrupt an active radio recovery. This build also updates service messaging, MediaTek radio shutdown, and Quick Share Bluetooth handling.
+- **MT7922 / RZ616 升为 Diamond（钻石）**。已验证 5 GHz 并发；AirDrop 实测发送 47.8 MB/s、接收稳定 41.5 MB/s（[#387](https://github.com/zheznanohana/nekodrop/pull/387)）。 / MT7922 / RZ616 moves to Diamond, with verified 5 GHz Concurrent support and measured two-way AirDrop.
+
+## v2.9.6 (Preview / 预览版)
+
+- **恢复 Windows Wi-Fi 后，AirDrop 停止在已失效的网卡接口上反复搜设备**（#431）。接口回来后自动恢复搜索。 / AirDrop pauses discovery on an unavailable interface and resumes when it becomes reachable again.
+- **只关 AirDrop，托盘不再显示「已暂停」**（#422）。LocalSend 和安卓互传的接收状态照常显示。 / Turning off AirDrop no longer makes the whole app look paused in the tray.
+- **改进睡眠唤醒和无线配置保存，修正一款 AX201 的网卡识别**（#419、#416、#418）。LocalSend 会核对 HTTPS 接收端的证书（#408）。 / Improved wake handling and configuration writes, corrected an AX201 profile, and added LocalSend receiver certificate verification.
+- **AirDrop 更快重试刚唤醒的 iPhone**（#434）；**MT7922 / RZ616** 在接收中断时会尝试恢复（#435）。 / AirDrop retries a newly awakened iPhone sooner and attempts recovery if MT7922 stops receiving during a session.
+- **同一个安装包包含三项网卡更新**：Intel **BE200** 并发联网和 AirDrop（#438）、Panther Lake **AX211 GF / E440:0094**（#428）、TP-Link **RTL8832CU USB / 2357:0150** 按需传输（#391）。 / One installer includes BE200 Concurrent updates, Panther Lake AX211 GF support, and on-demand AirDrop for RTL8832CU USB.
+
+## v2.9.5 (Preview / 预览版)
+
+**修复 / Fixed**
+- **按需模式传完文件后，网卡的唤醒设置不再被清掉**（[#412](https://github.com/zheznanohana/nekodrop/issues/412)，感谢 @JiPengLin 的分析，连要恢复哪几项设置都查好了）：网卡交还给原厂驱动后，Windows 会把设备管理器「电源管理」里的「允许此设备唤醒计算机」「只允许幻数据包唤醒计算机」重置为关闭，网络唤醒（WOL）就失效了。现在 nekodrop 会记下这几项设置，交还网卡后把原来开着的重新打开；nekodrop 不会关掉任何一项。 / **The card's wake settings survive an on-demand transfer** (#412, thanks @JiPengLin for the analysis, down to which settings to restore): after the card went back to the vendor driver, Windows reset Device Manager's "Allow this device to wake the computer" and "Only allow a magic packet to wake the computer", so Wake-on-LAN stopped working. nekodrop now keeps these settings and turns the ones that were on back on after the hand-back; it never turns one off.
+- **MT7921 / MT7922 在扫描 Wi-Fi 时被关掉，不再让 Windows 找不到网络**（[#413](https://github.com/zheznanohana/nekodrop/pull/413)，感谢 @RayrenSX 的修复和实测）：扫描到一半时停止 AirDrop（例如在扫描时选了一个 Wi-Fi），网卡可能没回到原来的信道就被重置，交还后 Windows 列不出任何网络，要完全关机才恢复。现在先回到 AirDrop 信道、退出扫描再关闭；关闭没成功时，交还给 Windows 后会把网卡重启一次。 / **An MT7921 / MT7922 stopped during a Wi-Fi scan no longer leaves Windows without networks** (#413, thanks @RayrenSX for the fix and the testing): stopping AirDrop mid-scan (for example by picking a Wi-Fi network while it scanned) could reset the card before it returned to its channel, and Windows then listed no networks until a full shutdown. The radio now returns to the AirDrop channel and leaves the scan before it closes; if the shutdown fails, the card is restarted once after it goes back to Windows.
+
+## v2.9.4 (Preview / 预览版)
+
+**修复 / Fixed**
+- **装了 Hyper-V 或 ZeroTier 等虚拟网卡时，安卓互传能连上电脑**（[#407](https://github.com/zheznanohana/nekodrop/issues/407)，感谢 @s793016 定位原因并给出修复）：以前用了 Hyper-V 外部虚拟交换机时，真正的局域网地址在 vEthernet 上，会被跳过；ZeroTier、Tailscale 这类组网工具的地址反而被告诉手机，手机连不回来。现在优先选网关在同一网段的地址，组网工具的网卡不再参与。 / **Android Share (MTA) reaches the PC with Hyper-V or ZeroTier installed** (#407, thanks @s793016 for finding the cause and the fix): with a Hyper-V external switch the real LAN address sits on vEthernet and was skipped, while the address of an overlay network such as ZeroTier or Tailscale was offered to the phone, which could not connect back. The address whose gateway is on its own subnet now comes first, and overlay adapters are left out.
+- **AirDrop 的虚拟网卡 awdl0 不再抢占局域网组播**（[#411](https://github.com/zheznanohana/nekodrop/pull/411)，感谢 @pedestrian139）：awdl0 以前跃点数是 5，排在所有网卡前面，Bonjour 会跑到它上面，导致 AltServer、iTunes Wi-Fi 同步等局域网发现失灵。现在它的跃点数设为 9999；AirDrop 按网卡直接使用 awdl0，不受影响。 / **AirDrop's awdl0 adapter no longer takes over LAN multicast** (#411, thanks @pedestrian139): its interface metric of 5 put it ahead of every other adapter, so Bonjour bound to it and LAN discovery for AltServer, iTunes Wi-Fi sync and similar tools broke. Its metric is now 9999; AirDrop uses awdl0 directly and is not affected.
+
+## v2.9.3 (Preview / 预览版)
+
+**新增 / Added**
+- **MT7921 / MT7922 完全收不到信号时会提示**（[#403](https://github.com/zheznanohana/nekodrop/issues/403)，感谢 @teamnils 的分析和思路）：这类网卡偶尔会卡在一种状态，启动一切正常，却收不到任何信号，重启电脑也没用。以前界面只会一直显示「正在寻找附近的设备」，现在大约一分钟后会告诉你关机并断电一分钟。 / **An MT7921 / MT7922 that receives nothing at all now says so** (#403, thanks @teamnils for the analysis and the idea): these cards can get stuck in a state where they start normally but hear no signal, and restarting the PC does not help. The window used to keep saying "Looking for nearby devices"; after about a minute it now tells you to shut down and cut the power for a minute.
+
+**修复 / Fixed**
+- **通知弹不出来时能查到原因**：以前通知失败没有任何记录，第三方插件的接收请求和通知就像没发过一样。现在原因会写进日志（例如在 Windows 设置里关掉了通知），插件调用 `notify` 时也会收到。开始菜单里的 nekodrop 快捷方式被删掉时，会自动重新登记通知。 / **A notification that does not appear now leaves a reason**: failures used to go unrecorded, so a third-party plugin's receive request or notification seemed never to have been sent. The reason is now in the log (for example, notifications turned off in Windows Settings), and a plugin that calls `notify` gets it too. If nekodrop's Start menu shortcut was deleted, nekodrop registers its notifications again by itself.
+
+## v2.9.2 (Preview / 预览版)
+
+**修复 / Fixed**
+- **用过 VPN 之后，不再出现「Wi-Fi 已连接但网页打不开」**：深信服 EasyConnect 这类 VPN 会改掉网卡的 DNS，断开后却不改回 nekodrop 的网卡。现在「同时联网和 AirDrop」模式下，如果网卡上另外设置的 DNS 都没有应答，而路由器给的 DNS 正常，nekodrop 会在一分钟内自动改回路由器的 DNS。VPN 正在使用时不受影响；你自己设的 DNS 如果只是在当前网络用不了，换到能用的网络会自动恢复。 / **No more "Wi-Fi connected, but no page opens" after using a VPN**: VPN clients such as Sangfor EasyConnect change the DNS servers of every adapter and do not change them back on nekodrop's. In Concurrent mode, when none of the DNS servers set on the adapter answers and the router's do, nekodrop now goes back to the router's within a minute. A VPN in use is not affected, and DNS servers you set yourself come back on a network where they work.
+- **用旧版互传协议（v1）的手机不再显示成「可发送」**（[#362](https://github.com/zheznanohana/nekodrop/issues/362)、[#394](https://github.com/zheznanohana/nekodrop/issues/394)，感谢 @OldSaria66 和 @amao12580）：nekodrop 还不能和这类手机互传，以前却显示「可发送」，点了只报一串代码。现在会直接写明「旧版互传，暂不支持」，并提示可以改用 LocalSend。有些手机的名字显示成一长串乱码，也一并修好了。 / **Phones with the older Android Share protocol (v1) no longer say "Ready"** (#362, #394, thanks @OldSaria66 and @amao12580): nekodrop cannot exchange files with them yet, but listed them as ready and then failed with a bare code. They now say "Older Android Share, not supported yet" and point to LocalSend. Some phones also showed a long string of random characters as their name; that is fixed too.
+
 **改进 / Improved**
+- **在 5 GHz 信道上反复卡住时，自动改用 6 信道**（[#286](https://github.com/zheznanohana/nekodrop/issues/286)，感谢 @hq999999 的多份日志）：有的 AX210 一到 149 信道就发不出数据，以前会一直在 149 上重启。现在两分钟内第二次卡住，就自动退回 6 信道并留在那里，能传但速度较慢。在「网卡与高级」里指定了固定信道的不受影响。诊断日志也会记下卡住时网卡的状态，方便继续查原因。 / **AirDrop moves to channel 6 when a 5 GHz channel keeps stalling** (#286, thanks @hq999999 for the logs): some AX210 cards stop sending as soon as they use channel 149, and nekodrop kept restarting them there. After a second stall within two minutes it now goes to channel 6 and stays there: slower, but it works. A fixed channel you chose in settings is kept. The log also records the state of the card during a stall, to help find the cause.
+
+## v2.9.1 (Preview / 预览版)
+
+**新增 / Added**
+- **可以保留文件原来的时间**（[#392](https://github.com/zheznanohana/nekodrop/pull/392)，感谢 @mihomoQ）：在「设置 → 网络与接收」打开「保留文件原始时间戳」后，通过 AirDrop、LocalSend 和互传联盟收到的文件会保留原来的创建和修改时间，照片和视频尽量用拍摄时间。默认关闭，这样新收到的文件仍按接收时间排在最前。 / **Received files can keep their original dates** (#392, thanks @mihomoQ): turn on "Preserve original file timestamps" in Settings → Network, and files received over AirDrop, LocalSend and Android Share keep their creation and modification times; photos and videos use the capture date where possible. It is off by default, so new files still sort by when they arrived.
+
+**改进 / Improved**
+- **MT7922 / RZ616 的 AirDrop 快了很多**（[#387](https://github.com/zheznanohana/nekodrop/pull/387)，感谢 @YiHoooong 实测）：作者给 iPhone 发一个 621 MB 的视频，速度为 43–65 MB/s；以前发送最高只有约 5.5–10 MB/s。打开高吞吐模式时，从 iPhone 接收约 41–51 MB/s。 / **Much faster AirDrop on the MT7922 / RZ616** (#387, thanks @YiHoooong for the tests): the author sent a 621 MB video to an iPhone at 43–65 MB/s, where sending used to top out at about 5.5–10 MB/s. With high-throughput mode on, receiving from an iPhone ran at about 41–51 MB/s.
+- **接收大文件时开着 nekodrop 窗口，不再拖慢速度**（[#393](https://github.com/zheznanohana/nekodrop/issues/393)，感谢 @YiHoooong 的对比测试）：Wi-Fi 和蓝牙共用一张网卡时，窗口打开后的蓝牙广播会抢占传输时间，作者在 MT7922 上测得速度从 51 掉到 13 MB/s。现在接收超过 3 秒就暂停广播，传完再恢复。 / **Keeping the nekodrop window open no longer slows down a large receive** (#393, thanks @YiHoooong for the comparison): when Wi-Fi and Bluetooth share one card, the Bluetooth beacon that runs while the window is open took time from the transfer; on an MT7922 the speed fell from 51 to 13 MB/s. The beacon now pauses once a receive has lasted 3 seconds and comes back afterwards.
+
+## v2.9.0 (Stable / 稳定版)
+
+> 新的稳定版，替代 `v2.8.0`，包含 `v2.8.1`–`v2.8.9` 的全部改动，主要内容列在下面，细节见 [CHANGELOG.md](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)。/ New **Stable**, superseding `v2.8.0`, with everything from `v2.8.1`–`v2.8.9`. The main changes are below; details are in CHANGELOG.md.
+
+**v2.8.9 之后新增的修复 / New since v2.8.9**
+- **第三方插件会跟着网络变化自动启动和重启**：以前开机时还没连上网，需要局域网的插件就一直不启动；换了 Wi-Fi，插件还在用旧的 IP 地址。现在网络稳定后会自动处理，正在传文件时会等传完。 / **Third-party plugins follow network changes**: a plugin that needs the local network never started if the PC was still offline when nekodrop started, and kept the old IP address after a switch to another Wi-Fi. nekodrop now starts or restarts it once the network has settled, and waits for a running transfer to finish.
+- 插件开发文档写清楚了怎样在后台一直能被发现，以及怎样弹出接收文件的通知。 / The plugin docs now explain how to stay discoverable in the background and how to show the receive notification.
+
+**自 v2.8.0 以来：网卡和速度 / Since v2.8.0: cards and speed**
+- **Intel 网卡传文件更快，上网更稳**（[#355](https://github.com/zheznanohana/nekodrop/pull/355)、[#378](https://github.com/zheznanohana/nekodrop/pull/378)，感谢 @mihomoQ）：AX210 按需模式发给 iPhone 从 41.5 提高到 52.1 MB/s；「同时联网和 AirDrop」模式下，Wi-Fi 和 AirDrop 在同一信道时延迟更稳，连 iPhone 热点不再丢包。 / **Intel cards: faster transfers, steadier Wi-Fi** (thanks @mihomoQ): sending to an iPhone from an AX210 in On-Demand mode went from 41.5 to 52.1 MB/s. In Concurrent mode, latency is steadier when Wi-Fi and AirDrop share a channel, and an iPhone hotspot no longer loses packets.
+- **Realtek RTL8852BE 的 AirDrop 双向可用**（[#350](https://github.com/zheznanohana/nekodrop/pull/350)，感谢 @Windyskr）：发给 iPhone 从约 0.4 提高到 36–40 MB/s，接收从 6–10 提高到约 32 MB/s。 / **Realtek RTL8852BE: AirDrop works both ways** (thanks @Windyskr): sending to an iPhone went from about 0.4 to 36–40 MB/s, and receiving from 6–10 to about 32 MB/s.
+- **MT7902 从 iPhone 接收不再只有约 160 KB/s**（[#354](https://github.com/zheznanohana/nekodrop/issues/354)，感谢 @simple66666），实测约 10 MB/s。 / **MT7902: receiving from an iPhone is no longer stuck at about 160 KB/s** (thanks @simple66666); it reached about 10 MB/s in their test.
+- **实验性支持 Lunar Lake 笔记本上的 AX211**（[#383](https://github.com/zheznanohana/nekodrop/issues/383)，感谢 @PafaTao）。 / **Experimental support for the AX211 in Lunar Lake laptops** (thanks @PafaTao).
+
+**自 v2.8.0 以来：上网 / Since v2.8.0: staying online**
+- **连着企业网、校园网时不再断网**（[#352](https://github.com/zheznanohana/nekodrop/issues/352)，感谢 @bestxby）：「同时联网和 AirDrop」模式连不上需要账号登录的 Wi-Fi（802.1X），现在会自动改用按需模式。需要网页登录的 Wi-Fi 也更容易拿到 IP 地址（[#381](https://github.com/zheznanohana/nekodrop/pull/381)，感谢 @mihomoQ）。 / **Company and campus Wi-Fi no longer goes offline** (thanks @bestxby): Concurrent mode cannot join Wi-Fi with an account sign-in (802.1X), so nekodrop now switches to On-Demand mode. Wi-Fi with a login page is also more likely to give the PC an IP address (thanks @mihomoQ).
+- **检测到 Clash 的 TUN 网卡时，自动打开「Clash TUN 联动」**（[#363](https://github.com/zheznanohana/nekodrop/issues/363)），不想用可以在「设置 → 插件」移除。 / **Clash TUN switching turns on by itself when a Clash TUN adapter is found**; remove it in Settings → Plugins if you do not want it.
+- **Wi-Fi 断线和电脑唤醒后的恢复更可靠**（[#379](https://github.com/zheznanohana/nekodrop/pull/379)，感谢 @mihomoQ）。 / **More reliable recovery after Wi-Fi drops and after sleep** (thanks @mihomoQ).
+
+**自 v2.8.0 以来：收发文件 / Since v2.8.0: sending and receiving**
+- **小米手机可以直接发文件到电脑，不用每次扫码**（[#372](https://github.com/zheznanohana/nekodrop/pull/372)，感谢 @cute-aaa）：在电脑上登录一次小米账号，手机上选「我的笔记本」。小米手机也能设为默认发送设备、存进中继规则（[#357](https://github.com/zheznanohana/nekodrop/issues/357)，感谢 @niustark）。 / **Xiaomi phones can send straight to the PC, with no QR code each time** (thanks @cute-aaa): sign in to your Xiaomi account once on the PC, then pick "My laptop" on the phone. A Xiaomi phone can also be a default send device and part of a relay rule (thanks @niustark).
+- **接收大文件和大量实况照片不再中途卡住或失败**（[#377](https://github.com/zheznanohana/nekodrop/issues/377)，感谢 @caixiaohu1641687398）。 / **Large files and big batches of Live Photos no longer stall or fail midway** (thanks @caixiaohu1641687398).
+- **默认接收文件夹跟随 Windows 的「下载」位置**（[#356](https://github.com/zheznanohana/nekodrop/pull/356)，感谢 @yiming564）：把「下载」移到别的盘后，新收到的文件会存到那里。 / **The default receive folder follows Windows Downloads** (thanks @yiming564): if you moved Downloads to another drive, new files go there.
+- **一加等手机不再重复显示成两台**（[#388](https://github.com/zheznanohana/nekodrop/pull/388)，感谢 @YiHoooong），**粘贴的截图不再变成全透明**（[#373](https://github.com/zheznanohana/nekodrop/pull/373)，感谢 @charleszhang309）。 / **OnePlus and similar phones no longer show up twice** (thanks @YiHoooong), and **pasted screenshots no longer turn fully transparent** (thanks @charleszhang309).
+
+**自 v2.8.0 以来：第三方插件和后台 / Since v2.8.0: plugins and background use**
+- **插件可以一键更新，一次就能卸干净**；插件经你允许后可以弹窗，例如请你输入配对码。 / **Plugins update in one click and uninstall completely the first time**; with your permission they can show a window, for example to ask for a pairing code.
+- **后台更省电**（[#380](https://github.com/zheznanohana/nekodrop/pull/380)，感谢 @mihomoQ）：打开拖拽悬浮窗时，作者测得桌面空闲时的 CPU 用量少了约 79%。 / **Less work in the background** (thanks @mihomoQ): with the drag window on, the author measured about 79% less CPU use on an idle desktop.
+
+## v2.8.9 (Preview / 预览版)
+
+**改进 / Improved**
+- **Intel 网卡发送更快**（[#378](https://github.com/zheznanohana/nekodrop/pull/378)，感谢 @mihomoQ 实测）：作者在 AX210 上给 iPhone 发一个 778 MB 的视频，按需模式从 41.5 提高到 52.1 MB/s，「同时联网和 AirDrop」模式从 40.2 提高到 47.1 MB/s。 / **Faster sending on Intel cards** (#378, thanks @mihomoQ for the tests): sending a 778 MB video to an iPhone from an AX210 went from 41.5 to 52.1 MB/s in On-Demand mode, and from 40.2 to 47.1 MB/s in Concurrent mode.
+- **切换模式时更快把网络交还给 Windows**（[#379](https://github.com/zheznanohana/nekodrop/pull/379)，感谢 @mihomoQ）：清理 nekodrop 虚拟网卡的地址，从约 1.4 秒缩短到不到 0.1 秒。 / **The network goes back to Windows sooner when you switch modes** (#379, thanks @mihomoQ): clearing the address of nekodrop's virtual adapter takes under 0.1 seconds instead of about 1.4.
 - **后台更省电**（[#380](https://github.com/zheznanohana/nekodrop/pull/380)，感谢 @mihomoQ 实测）：打开拖拽悬浮窗时，nekodrop 不再监听系统里每个窗口的弹出，作者测得桌面空闲时的 CPU 用量少了约 79%。按需模式的蓝牙唤醒也只处理隔空投送的广播。 / **Less work in the background** (#380, thanks @mihomoQ for the tests): with the drag window on, nekodrop no longer listens to every window that opens in Windows; the author measured about 79% less CPU use on an idle desktop. Bluetooth wake in On-Demand mode now only handles AirDrop advertisements.
 - **收到的文件名更安全**（#380）：LocalSend、互传联盟和小米互传会去掉文件名里能伪装扩展名的隐藏字符。 / **Safer names for received files** (#380): LocalSend, Android Share and Xiaomi Share drop hidden characters that can disguise a file's extension.
 
 **修复 / Fixes**
+- **连着企业网、校园网时，不会再因为「同时上网和 AirDrop」而断网**（[#352](https://github.com/zheznanohana/nekodrop/issues/352)，感谢 @bestxby 的日志）：需要账号登录的 Wi-Fi（802.1X）在这个模式下连不上，以前网卡仍会被接管，整台电脑没有网。现在会自动改用按需模式，并说明原因。 / **Company and campus Wi-Fi no longer goes offline in Concurrent mode** (#352, thanks @bestxby for the logs): this mode cannot join Wi-Fi with an account sign-in (802.1X), but nekodrop still took the card and left the PC without a network. It now switches to On-Demand mode and says why.
+- **Wi-Fi 断线和电脑唤醒后的恢复更可靠**（#379）：适用于「同时联网和 AirDrop」模式。自动重连的网络不再被当成你手动选的；电脑唤醒时如果 nekodrop 正忙，也不会漏掉重新启动网卡。 / **More reliable recovery after Wi-Fi drops and after sleep** (#379): for Concurrent mode. A network rejoined automatically no longer counts as one you picked, and the card restart after sleep is no longer missed when nekodrop is busy at that moment.
 - **托盘图标更稳定**（#380）：注册右键菜单时不会再关掉后台的 nekodrop，全新的 Windows 11 上图标颜色也能看清。 / **A steadier tray icon** (#380): registering the Explorer menu no longer closes nekodrop in the background, and the icon is visible on a fresh Windows 11.
 - **小米手机可以存进中继规则**，断开后也会从列表里消失（#380）。 / **Xiaomi phones can be kept in relay rules**, and leave the list when they disconnect (#380).
 

@@ -8,7 +8,8 @@ $Folder = (Resolve-Path $Folder).Path.TrimEnd('\')
 $manifest = Get-Content (Join-Path $Folder 'plugin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($manifest.id -notmatch '^[a-z0-9][a-z0-9.-]{2,63}$') { throw "plugin.json: bad id '$($manifest.id)'" }
 if ($manifest.version -notmatch '^\d{1,4}(\.\d{1,4}){1,3}$') { throw "plugin.json: bad version '$($manifest.version)'" }
-$entry = if ($manifest.entry.type -eq 'python') { $manifest.entry.script } else { $manifest.entry.program }
+if ($manifest.entry.type -cne 'exe' -or $manifest.entry.program -notmatch '\.exe$') { throw 'plugin.json: a native exe entry is required' }
+$entry = $manifest.entry.program
 if (-not $entry -or -not (Test-Path (Join-Path $Folder $entry))) { throw "plugin.json: entry '$entry' is not in the folder" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $target = Join-Path (Resolve-Path $Out).Path "$($manifest.id)-$($manifest.version).nekoplugin"

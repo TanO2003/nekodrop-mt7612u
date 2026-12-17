@@ -41,7 +41,7 @@ public sealed partial class Supervisor : IDisposable
     string _staSsid = "", _wifiError = "";
     enum JoinOrigin { Inherited, Manual, Automatic }
     (string Ssid, string? Password, bool? Auto, JoinOrigin Origin, bool Retry)? _pendingConnect;
-    readonly Dictionary<(string Ssid, string Bssid), DateTime> _failedAccessPoints = [];
+    readonly Dictionary<(string Ssid, string Bssid, int Channel), DateTime> _failedAccessPoints = [];
     Wlan.Network? _runningStation;
     Wlan.Network? _pendingManualSuccess;
     JoinOrigin _joinOrigin, _runningJoinOrigin;
@@ -60,7 +60,7 @@ public sealed partial class Supervisor : IDisposable
     int _stationModeEpoch = -1;
     long _awdlPipeVersion;
     bool _stationRetained, _awdlAttached, _awdlHe80;
-    bool _vendorDriverReturned, _modeNeedsSave, _windowsOwnsStation;
+    bool _vendorDriverReturned, _modeNeedsSave;
     /// <summary>The card already told that its vendor has no driver in the store (said once).</summary>
     string? _noVendorDriverSaid;
     Card.Info? _takenCard;
@@ -111,7 +111,6 @@ public sealed partial class Supervisor : IDisposable
     /// </summary>
     NetMode EffectiveMode()
     {
-        if (UsesUsbOnly) return _cfg.Mode == NetMode.Off ? NetMode.Off : NetMode.OnDemand;
         var mode = CardCatalog.EffectiveMode(_cfg.Mode, _caps);
         /* Concurrent mode cannot join this Wi-Fi (#97): Windows keeps the card, AirDrop runs on demand. */
         return mode == NetMode.Concurrent && _fallbackReason != "" ? NetMode.OnDemand : mode;
@@ -124,7 +123,6 @@ public sealed partial class Supervisor : IDisposable
     /// <summary>The experimental options this card acts on, by their setting names in the snapshot.</summary>
     JsonArray SupportedOptions()
     {
-        if (UsesUsbOnly) return new JsonArray();
         var supported = CardCatalog.SupportedOptions(_profile);
         return new JsonArray(Enum.GetValues<RadioOptions>()
             .Where(o => o != RadioOptions.None && supported.HasFlag(o))
@@ -164,6 +162,7 @@ public sealed partial class Supervisor : IDisposable
                 ["wifi"] = _wifi,
                 ["stationTapId"] = _runningStation is null ? null : _cfg.StationTapId?.ToString(),
                 ["detail"] = _detail,
+                ["deaf"] = State == RadioState.On && _rxDeaf.Deaf,
                 ["ssid"] = _staSsid,
                 ["scanning"] = _scanBusy,
                 ["wifiError"] = _wifiError,
@@ -199,35 +198,42 @@ public sealed partial class Supervisor : IDisposable
         try { File.Delete(Path.Combine(ServiceConfig.Folder, "run", "sta.conf")); } catch (Exception) { }
         SayHeader();
         _ = Task.Run(WarnIfAirDropPortsReserved);
-        if (UsesUsbOnly)
-        {
-            if (!_cfg.PausedAfterQuit && EffectiveMode() != NetMode.Off) Start("boot (MT7612U USB)");
-            _ = Task.Run(() => Watchdog(_cts.Token));
-            return;
-        }
         _ = Task.Run(SetTapMetric);
-        if (!_cfg.PausedAfterQuit && KernelDriver) Start("boot (kernel driver: Windows keeps Wi-Fi)");
-        else if (!_cfg.PausedAfterQuit && EffectiveMode() == NetMode.Concurrent) Start("boot (concurrent mode)");
+        if (!_cfg.PausedAfterQuit && EffectiveMode() == NetMode.Concurrent) Start("boot (concurrent mode)");
         else
         {
             EnsureVendorDriver();
             // Networks lost by an earlier version or a card re-detected outside nekodrop.
             if (Card.Find() is { } target)
+            {
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30), target.InstanceId, _cts.Token));
+                if (!Card.BoundToProxy(target))
+                    _ = Task.Run(() => WlanWake.Sync(Say, target.InstanceId, TimeSpan.FromSeconds(30), _cts.Token));
+            }
         }
+        RegisterPowerNotification();
         _ = Task.Run(() => Watchdog(_cts.Token));
     }
 
     DateTime _quickReleaseAt = DateTime.MinValue;
     readonly PassiveWakeGate _passiveWake = new();
 
+    // The watchdog owns an active recovery. Opening the window or receiving a
+    // Bluetooth wake must not restart its attempt counter.
+    internal static bool WakeCanStart(bool retry, bool retryHold, bool stopping, bool recovering, bool backoff) =>
+        !stopping && (retry || (!retryHold && !recovering && !backoff));
+
     /// <summary>The client wants AirDrop now (opened the window, a phone nearby is sharing).</summary>
     public void Wake(bool retry = false, bool fromBle = false)
     {
         lock (_lock)
         {
-            if (_cfg.PausedAfterQuit || (_holdFirmwareRetry && !retry)) return;
+            if (_cfg.PausedAfterQuit || _cfg.Mode == NetMode.Off) return;
             var now = DateTime.UtcNow;
+            var stopping = _stoppingEpoch == _wifiEpoch && _quitHandBackEpoch != _wifiEpoch;
+            var watchdogRecovering = _wanted && State == RadioState.Error;
+            var backoff = (_retryAt != DateTime.MinValue && now < _retryAt) || now < _dmaHoldUntil;
+            if (!WakeCanStart(retry, _holdFirmwareRetry, stopping, watchdogRecovering, backoff)) return;
             if (fromBle && !retry)
             {
                 var recovering = _stoppingEpoch == _wifiEpoch ||
@@ -238,12 +244,6 @@ public sealed partial class Supervisor : IDisposable
             // A passive advertisement can request a radio session. Repeated
             // advertisements during that session are not AirDrop activity.
             if (!fromBle) _lastUse = now;
-            /* Out of DMA memory (#94): a wake-up (a phone sharing nearby, every second
-             * or so) restarted the radio at once and reset the back-off, so it retried
-             * several times a second, each try locking gigabytes of pages to look for
-             * low ones. The watchdog restarts when the back-off is over. */
-            if (!retry && ((_retryAt != DateTime.MinValue && now < _retryAt) || now < _dmaHoldUntil))
-                return;
             if (!fromBle) _quickReleaseAt = DateTime.MinValue;
             // Start and a watchdog hand-back share the same state lock.
             Start(fromBle ? "woken by BLE" : "woken by the client", wake: true);
@@ -316,7 +316,7 @@ public sealed partial class Supervisor : IDisposable
     internal static bool CanSkipModeStop(bool wanted, bool stopPending, bool vendorReturned, RadioState state, bool daemonsStopped) =>
         !wanted && (stopPending || (vendorReturned && state == RadioState.Off && daemonsStopped));
 
-    void Stop(string why, bool giveBack, bool background)
+    void Stop(string why, bool giveBack, bool background, bool resetCard = false)
     {
         int epoch;
         lock (_lock)
@@ -345,7 +345,7 @@ public sealed partial class Supervisor : IDisposable
         if (background)
             _ = Task.Run(() =>
             {
-                try { StopDevices(why, giveBack, epoch); }
+                try { StopDevices(why, giveBack, epoch, resetCard); }
                 catch (Exception e)
                 {
                     lock (_lock)
@@ -359,12 +359,11 @@ public sealed partial class Supervisor : IDisposable
                     Publish();
                 }
             });
-        else StopDevices(why, giveBack, epoch);
+        else StopDevices(why, giveBack, epoch, resetCard);
     }
 
-    void StopDevices(string why, bool giveBack, int epoch)
+    void StopDevices(string why, bool giveBack, int epoch, bool resetCard)
     {
-        if (UsesUsbOnly) giveBack = false;
         // Serialized with launches (round 2 #7): a launch in progress sees
         // _wanted false at its next check and returns; then the card goes back.
         _launchGate.Wait();
@@ -380,7 +379,7 @@ public sealed partial class Supervisor : IDisposable
             if (epoch != Volatile.Read(ref _wifiEpoch)) return;
             var sw = Stopwatch.StartNew();
             bool cleanRadio = KillDaemons();
-            bool restored = !UsesUsbOnly || cleanRadio;
+            bool restored = true;
             Say($"timing: radio stopped in {sw.ElapsedMilliseconds} ms (clean={cleanRadio})");
             if (giveBack && epoch == Volatile.Read(ref _wifiEpoch))
             {
@@ -396,7 +395,7 @@ public sealed partial class Supervisor : IDisposable
                     var result = ReleaseStationTap();
                     return (Result: result, ElapsedMs: releaseWatch.ElapsedMilliseconds);
                 });
-                restored = EnsureVendorDriver(reconnect: true, resetCard: !cleanRadio, epoch: epoch, tapRelease: releaseTask);
+                restored = EnsureVendorDriver(reconnect: true, resetCard: resetCard || !cleanRadio, epoch: epoch, tapRelease: releaseTask);
                 var release = releaseTask.GetAwaiter().GetResult();
                 if (release.Result is not null)
                     Say(release.Result == ""
@@ -476,6 +475,8 @@ public sealed partial class Supervisor : IDisposable
             giveBack |= _cfg.PausedAfterQuit || _quitHandBackEpoch == _wifiEpoch || _stationRetained || _stationModeEpoch == _wifiEpoch;
             _cts.Cancel();
         }
+        UnregisterPowerNotification();
         Stop(why, giveBack);
+        FlushLogs();
     }
 }

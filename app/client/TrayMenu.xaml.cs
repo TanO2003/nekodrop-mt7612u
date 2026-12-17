@@ -27,6 +27,7 @@ public partial class TrayMenu : Window
         RefreshThemeVisuals();
         AllowItem.Tag = A.Model.Allow ? "" : "";
         AutoAcceptItem.Tag = A.Settings.AutoAcceptMode != "off" ? "" : "";
+        BuildPluginMenus();
         Deactivated += (_, _) => Shut();
         SourceInitialized += (_, _) =>
         {
@@ -100,6 +101,44 @@ public partial class TrayMenu : Window
         OpenAirMark.Visibility = brandArt is null && !theme.UseCatMark ? Visibility.Visible : Visibility.Collapsed;
         OpenCatMark.Visibility = brandArt is null && theme.UseCatMark ? Visibility.Visible : Visibility.Collapsed;
         OpenItem.SetResourceReference(BackgroundProperty, "TrayOpenItemBg");
+    }
+
+    /// <summary>Adds plugin-registered tray menu entries (permission "ui-menu").</summary>
+    void BuildPluginMenus()
+    {
+        PluginMenuHost.Children.Clear();
+        var groups = A.PluginTrayMenus;
+        var vis = groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PluginMenuRule.Visibility = vis;
+        PluginMenuHost.Visibility = vis;
+        for (int g = 0; g < groups.Count; g++)
+        {
+            var (plugin, items) = groups[g];
+            var header = new TextBlock
+            {
+                Text = plugin.Manifest.DisplayName,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(10, g == 0 ? 1 : 6, 8, 2),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            header.SetResourceReference(TextBlock.ForegroundProperty, "Text3");
+            PluginMenuHost.Children.Add(header);
+            foreach (var item in items)
+            {
+                var b = new Button
+                {
+                    Content = new TextBlock { Text = item.Label, TextTrimming = TextTrimming.CharacterEllipsis },
+                    Tag = item.Checked ? "\uE73E" : "",
+                    IsEnabled = item.Enabled,
+                };
+                b.SetResourceReference(StyleProperty, "TrayMenuItem");
+                b.SetResourceReference(BackgroundProperty, "Transparent");
+                var actionId = item.Id;
+                b.Click += (_, _) => { A.SendPluginUiAction(plugin, "tray", actionId); Shut(); };
+                PluginMenuHost.Children.Add(b);
+            }
+        }
     }
 
     /// <summary>Opens the network mode panel (also for --snapshot).</summary>

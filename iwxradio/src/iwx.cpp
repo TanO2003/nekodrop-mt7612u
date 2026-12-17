@@ -194,6 +194,7 @@ bool IwxDevice::nic_lock() {
     return true;
   }
   if (bz()) {
+    /* The usual case: the card answers the first request at once. */
     setb(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_BZ_MAC_ACCESS_REQ);
     delay_us(2);
     if (poll_bit(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_MAC_STATUS,
@@ -201,7 +202,33 @@ bool IwxDevice::nic_lock() {
       _nic_locks++;
       return true;
     }
-    _log("acquiring the device (Bz MAC access) failed");
+    if (!_card.wh) {
+      _log("acquiring the device (Bz MAC access) failed");
+      return false;
+    }
+    /* BE211: drop the request and ask again. A radio that exits for a fresh
+     * firmware boot (the late listener after the station associates) leaves the
+     * request bit latched for a moment, and one poll then fails even though the
+     * firmware would answer a fresh request. Three failures in a row make the
+     * service count "too many failures" and take the card back, which costs the
+     * user their Wi-Fi. After a listener-triggered reboot the firmware can also
+     * take several seconds: request, wait a growing gap, poll up to 800 ms, and
+     * keep going for ~12 s (measured on the BE211, 2026-12-05). */
+    const int attempts = 10;
+    for (int attempt = 0; attempt < attempts; attempt++) {
+      clrb(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_BZ_MAC_ACCESS_REQ);
+      delay_us(50000 + static_cast<unsigned>(attempt) * 50000); /* 50, 100, 150 ... ms */
+      setb(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_BZ_MAC_ACCESS_REQ);
+      delay_us(50);
+      if (poll_bit(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_MAC_STATUS,
+                   IWX_CSR_GP_CNTRL_REG_FLAG_MAC_STATUS, 800000)) {
+        _nic_locks++;
+        _log("Bz MAC access acquired after " + std::to_string(attempt + 2) + " attempts");
+        return true;
+      }
+      clrb(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_BZ_MAC_ACCESS_REQ);
+    }
+    _log("acquiring the device (Bz MAC access) failed after " + std::to_string(attempts + 1) + " attempts");
     return false;
   }
   setb(IWX_CSR_GP_CNTRL, IWX_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ);
@@ -397,10 +424,8 @@ bool IwxDevice::alloc_rings(std::string &error) {
       _log("rx: keeping 4 KiB DMA buffers (insufficient 2-page contiguous runs)");
     }
   }
-#ifndef NEKO_KERNEL
   if (!_dma.reserve_runs(need))
     _log("DMA: not enough free runs to reserve all rings and firmware sections");
-#endif
 
   _ctxt_info = _dma.alloc(std::max(sizeof(iwx_context_info), sizeof(iwx_context_info_gen3)), 4096);
   /* Receive: free list, used list, status word, 512 buffers (4 KiB default, 8 KiB with --he80). */
@@ -712,41 +737,6 @@ void IwxDevice::set_ltr() {
 
 /* iwx_start_fw + iwx_ctxt_info_init + iwx_load_firmware, waiting for ALIVE
  * by polling instead of sleeping on the interrupt. */
-namespace {
-/* The largest PNVM section (SEC_RT data of one PNVM_SKU block) for this MAC
- * and radio type, to reserve its buffer before the SKU is known. */
-size_t pnvm_max_section(const std::vector<uint8_t> &raw, uint32_t mac, uint32_t rf) {
-  const auto u32 = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
-  const auto u16 = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; };
-  size_t best = 0, cur = 0;
-  bool in_block = false, hw = false;
-  const uint8_t *d = raw.data();
-  size_t len = raw.size();
-  while (len >= 8) {
-    const uint32_t type = u32(d), tl = u32(d + 4);
-    d += 8;
-    len -= 8;
-    if (len < tl) break;
-    if (type == IWX_UCODE_TLV_PNVM_SKU) {
-      if (in_block && hw) best = std::max(best, cur);
-      in_block = true;
-      hw = false;
-      cur = 0;
-    } else if (in_block && type == IWX_UCODE_TLV_HW_TYPE && tl >= 4) {
-      hw = hw || (u16(d) == mac && u16(d + 2) == rf);
-    } else if (in_block && type == IWX_UCODE_TLV_SEC_RT && tl >= 4 && u32(d) != 0xddddeeee) {
-      cur += tl - 4;
-    }
-    const size_t step = roundup(tl, 4);
-    if (step > len) break;
-    d += step;
-    len -= step;
-  }
-  if (in_block && hw) best = std::max(best, cur);
-  return best;
-}
-} // namespace
-
 bool IwxDevice::load_firmware(std::string &error) {
   if (!prepare_card_hw()) {
     error = "card not ready before firmware load";
@@ -811,19 +801,22 @@ bool IwxDevice::load_firmware(std::string &error) {
     error = "firmware has more sections than the context info holds";
     return false;
   }
-  const auto place = [&](const FwSection &sec, uint64_t &slot) {
+  const auto place = [&](const FwSection &sec, uint64_t *slot) {
     DmaBuf b = _dma.alloc(sec.len, 4096);
     if (!b) return false;
     std::memcpy(b.va, sec.data, sec.len);
-    slot = htole64(b.pa);
+    const uint64_t pa = htole64(b.pa);
+    /* Written through a pointer: the context-info slots are packed, and GCC
+     * cannot bind a packed field to a uint64_t& (MSVC can). */
+    std::memcpy(slot, &pa, sizeof(pa));
     _fw_sections.push_back(b);
     return true;
   };
   bool placed = true;
-  for (size_t i = 0; placed && i < lmac; i++) placed = place(secs[i], dram->lmac_img[i]);
-  for (size_t i = 0; placed && i < umac; i++) placed = place(secs[lmac + 1 + i], dram->umac_img[i]);
+  for (size_t i = 0; placed && i < lmac; i++) placed = place(secs[i], &dram->lmac_img[i]);
+  for (size_t i = 0; placed && i < umac; i++) placed = place(secs[lmac + 1 + i], &dram->umac_img[i]);
   for (size_t i = 0; placed && i < paging; i++)
-    placed = place(secs[lmac + umac + 2 + i], dram->virtual_img[i]);
+    placed = place(secs[lmac + umac + 2 + i], &dram->virtual_img[i]);
   if (gen3() && placed) {
     if (!_fw.iml || !_fw.iml_len) {
       error = "the AX210-family firmware has no image loader (IML)";
@@ -856,9 +849,9 @@ bool IwxDevice::load_firmware(std::string &error) {
       }
     }
     if (pnvm_data && pnvm_len) {
+      const auto chunks = pnvm_max_chunks(pnvm_data, pnvm_len, cards::mac_type(_hw_rev),
+                                          cards::rf_type(_hw_rf_id));
       if (_fw.has_capa(IWX_UCODE_TLV_CAPA_FRAGMENTED_PNVM_IMG)) {
-        const auto chunks = pnvm_max_chunks(pnvm_data, pnvm_len, cards::mac_type(_hw_rev),
-                                            cards::rf_type(_hw_rf_id));
         if (!chunks.empty()) {
           _pnvm_desc = _dma.alloc(sizeof(iwx_prph_scratch_mem_desc_addr_array), 4096);
           _pnvm_chunks.clear();
@@ -874,8 +867,9 @@ bool IwxDevice::load_firmware(std::string &error) {
             return false;
           }
         }
-      } else if (const size_t max_section = pnvm_max_section(_pnvm_raw, cards::mac_type(_hw_rev),
-                                                             cards::rf_type(_hw_rf_id))) {
+      } else if (!chunks.empty()) {
+        size_t max_section = 0;
+        for (size_t sz : chunks) max_section += sz;
         /* Only this card's largest section (at most 4 pages), not the file. */
         _pnvm_buf = _dma.alloc(std::max(max_section, kPnvmPagesMax * DmaPool::kPageBytes), 4096);
         if (!_pnvm_buf) {
@@ -1197,6 +1191,11 @@ bool IwxDevice::run_init_sequence(std::string &error) {
    * same). Ma firmware (API 83+) on the AX210 transport advertises it too. */
   _use_mld = bz() || (_card.ma && _fw.has_capa(IWX_UCODE_TLV_CAPA_MLD_API_SUPPORT));
   if (_use_mld) _log("firmware MLD API enabled (experimental)");
+  if (_use_mld && !_card.ma)
+    _log("MLD: command versions STA_CONFIG " +
+         std::to_string(cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD)) + ", SCD_QUEUE_CONFIG " +
+         std::to_string(cmd_version(IWX_DATA_PATH_GROUP, IWX_SCD_QUEUE_CONFIG_CMD)) + ", TLC_MNG_CONFIG " +
+         std::to_string(cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD)));
   if (_card.ma)
     _log("Ma: command versions STA_CONFIG " +
          std::to_string(cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD)) + ", RX_BAID_CFG " +
@@ -1399,8 +1398,12 @@ bool IwxDevice::stop() {
   _same_chan_probe = false;
   _use_mld = false;
   _ba_station = _agg_queue_enabled = _agg_active = false;
+  _agg_slot = -1;
   _ba_tids = 0;
+  _sta_ba_tids = 0;
   std::memset(_ba_baid, 0xff, sizeof(_ba_baid));
+  std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
+  _last_rx_doorbell = ~0u;
   _ma_link_bssid = false;
   for (auto &p : _bz_peers) p = BzPeer{};
   _reorder.clear();
@@ -1626,6 +1629,20 @@ int IwxDevice::update_mcc(const std::string &alpha2, int source, std::string *go
   return 0;
 }
 
+/* The firmware's own idea of how wide a channel may be, which is the only one
+ * that matters: it asserts the LMAC on a PHY context wider than its country
+ * table allows, no matter what the AP advertises. 0 = nothing reported yet for
+ * this channel, so the caller must not cap anything. */
+unsigned IwxDevice::reg_max_width(uint8_t channel) const {
+  const uint32_t f = _chan_flags[channel];
+  if (!f) return 0;
+  if (!(f & IWX_NVM_CHANNEL_VALID)) return 20;
+  if (f & IWX_NVM_CHANNEL_160MHZ) return 160;
+  if (f & IWX_NVM_CHANNEL_80MHZ) return 80;
+  if (f & IWX_NVM_CHANNEL_40MHZ) return 40;
+  return 20;
+}
+
 bool IwxDevice::answer_country_notice(std::string *got) {
   if (!_notice_pending) return false;
   _notice_pending = false;
@@ -1697,11 +1714,24 @@ unsigned IwxDevice::bz_peer_sta_id(unsigned slot) const {
   return (_card.ma ? 4u : IWX_BZ_PEER_STA_ID) + slot;
 }
 
+bool IwxDevice::bz_agg_queue_drop() {
+  if (!_agg_queue_enabled || _agg_slot < 0) return true;
+  const unsigned sta = bz_peer_sta_id(static_cast<unsigned>(_agg_slot));
+  const int err = disable_queue(static_cast<uint8_t>(sta), 0);
+  _agg_queue_enabled = _agg_active = false;
+  _aggq.queued = 0;
+  _agg_slot = -1;
+  _ba_epoch++; /* radio_main stops the session that was using it */
+  if (err) _log("aggregate: queue of peer station " + std::to_string(sta) + " not removed (" + std::to_string(err) + ")");
+  return err == 0;
+}
+
 /* Takes one peer's station down: its sessions, then the entry (Linux removes
  * the queues before the station). */
 bool IwxDevice::bz_peer_drop(unsigned slot) {
   BzPeer &p = _bz_peers[slot];
   if (!p.used) return true;
+  if (_agg_slot == static_cast<int>(slot) && !bz_agg_queue_drop()) return false;
   const unsigned sta = bz_peer_sta_id(static_cast<unsigned>(slot));
   for (unsigned t = 0; t < 8; t++)
     if ((p.valid >> t) & 1) {
@@ -1728,9 +1758,32 @@ bool IwxDevice::bz_peer_drop(unsigned slot) {
   return !late_listener() || listener_step_ok("peer STA_REMOVE", err);
 }
 
+/* STA_CONFIG_CMD for one peer of the listener's link 0. It sets absolute
+ * values (there is no modify mask in this version), so re-sending it is how a
+ * station created by the receive path gains the transmit A-MPDU parameters:
+ * tx_ampdu_max_size is a 2^n * 4 KiB exponent (3 = 64 KiB) and tx_ampdu_spacing
+ * is an 802.11 density step (6 = 8 us), the pair mld_sta_cfg_ap uses for its own
+ * peer. Left at zero, the firmware chains nothing into an A-MPDU. */
+int IwxDevice::bz_peer_sta_cfg(unsigned sta, const uint8_t peer[6], bool tx_agg) {
+  iwx_sta_cfg_cmd_v2 cmd{};
+  cmd.sta_id = htole32(sta);
+  cmd.link_id = htole32(0);
+  std::memcpy(cmd.peer_mld_address, peer, 6);
+  std::memcpy(cmd.peer_link_address, peer, 6);
+  cmd.station_type = htole32(IWX_STATION_TYPE_PEER);
+  if (tx_agg) {
+    cmd.tx_ampdu_max_size = htole32(3u); /* 64 KiB (exponent 3) */
+    cmd.tx_ampdu_spacing = htole32(6u);  /* 8 us (density 6) */
+  }
+  const uint8_t ver = cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD);
+  const size_t sz =
+      (ver != IWX_FW_CMD_VER_UNKNOWN && ver > 1) ? sizeof(iwx_sta_cfg_cmd_v2) : sizeof(iwx_sta_cfg_cmd_v1);
+  return send_cmd(IWX_WIDE_ID(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD), &cmd, sz, false, nullptr);
+}
+
 /* Slot of `peer` in _bz_peers, adding its station (evicting the least
  * recently used peer if all are taken); -1 on failure. nic_lock() held. */
-int IwxDevice::bz_peer_station(const uint8_t peer[6]) {
+int IwxDevice::bz_peer_station(const uint8_t peer[6], bool tx_agg) {
   int slot = -1, free_slot = -1, oldest = 0;
   for (unsigned i = 0; i < kBzPeers; i++) {
     const BzPeer &p = _bz_peers[i];
@@ -1752,17 +1805,7 @@ int IwxDevice::bz_peer_station(const uint8_t peer[6]) {
       free_slot = oldest;
     }
     const unsigned sta = bz_peer_sta_id(static_cast<unsigned>(free_slot));
-    iwx_sta_cfg_cmd_v2 cmd{};
-    cmd.sta_id = htole32(sta);
-    cmd.link_id = htole32(0);
-    std::memcpy(cmd.peer_mld_address, peer, 6);
-    std::memcpy(cmd.peer_link_address, peer, 6);
-    cmd.station_type = htole32(IWX_STATION_TYPE_PEER);
-    const uint8_t ver = cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD);
-    const size_t sz = (ver != IWX_FW_CMD_VER_UNKNOWN && ver > 1) ? sizeof(iwx_sta_cfg_cmd_v2)
-                                                                 : sizeof(iwx_sta_cfg_cmd_v1);
-    const int err = send_cmd(IWX_WIDE_ID(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD), &cmd, sz,
-                             false, nullptr);
+    const int err = bz_peer_sta_cfg(sta, peer, tx_agg);
     if (err) {
       _log("Block Ack: peer station " + std::to_string(sta) + " refused (" +
            std::to_string(err) + ")");
@@ -1772,10 +1815,115 @@ int IwxDevice::bz_peer_station(const uint8_t peer[6]) {
     BzPeer &p = _bz_peers[slot];
     p = BzPeer{};
     p.used = true;
+    p.tx_agg = tx_agg;
     std::memcpy(p.addr, peer, 6);
+  } else if (tx_agg && !_bz_peers[slot].tx_agg) {
+    /* The peer already had a station from the receive side; give it the
+     * transmit A-MPDU parameters before the aggregation queue goes on it. */
+    const unsigned sta = bz_peer_sta_id(static_cast<unsigned>(slot));
+    const int err = bz_peer_sta_cfg(sta, peer, true);
+    if (err) {
+      _log("Block Ack: peer station " + std::to_string(sta) + " would not take the A-MPDU limits (" +
+           std::to_string(err) + ")");
+      return -1;
+    }
+    _bz_peers[slot].tx_agg = true;
+    _log("Block Ack: peer station " + std::to_string(sta) + " set for 64 KiB A-MPDUs, 8 us spacing");
   }
   _bz_peers[slot].last_us = now_us();
   return slot;
+}
+
+/* TLC_MNG_CONFIG_CMD: the firmware's own rate control for one station of the
+ * MLD listener. Data frames go out with rate_n_flags = 0 (iwl_mld_fill_tx_cmd
+ * leaves it clear for an associated station), so this table is the only rate
+ * the firmware has; iwlwifi sends it for every station it transmits to
+ * (iwl_mld_config_tlc_link, mld/tlc.c: version 6 on current firmware, 32-bit
+ * rates in v5, 16-bit in v4). Without it the firmware sent every MPDU of the
+ * A-MPDU queue on its own and never chained them (BE211, 2026-12-13: 332
+ * frames, 0 Block Acks, largest 0). */
+int IwxDevice::bz_peer_tlc(unsigned sta, bool vht, bool two) {
+  const uint8_t ver = cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD);
+  const uint8_t ant = valid_tx_ant();
+  const bool s2 = two && (ant & 3) == 3;
+  const bool wide80 = vht && _width >= 80;
+  const uint16_t mcs = static_cast<uint16_t>(vht ? 0x03f0 : 0x00f0); /* MCS 4..9 / 4..7 */
+  const uint8_t chains = static_cast<uint8_t>(((ant & 1) ? IWX_TLC_MNG_CHAIN_A_MSK : 0) |
+                                              ((ant & 2) ? IWX_TLC_MNG_CHAIN_B_MSK : 0));
+  const uint8_t sgi = static_cast<uint8_t>((1u << IWX_TLC_MNG_CH_WIDTH_20MHZ) |
+                                           (1u << IWX_TLC_MNG_CH_WIDTH_40MHZ) |
+                                           (1u << IWX_TLC_MNG_CH_WIDTH_80MHZ));
+  const uint16_t flags =
+      static_cast<uint16_t>(IWX_TLC_MNG_CFG_FLAGS_LDPC_MSK | (s2 ? IWX_TLC_MNG_CFG_FLAGS_STBC_MSK : 0u));
+  const uint16_t non_ht = static_cast<uint16_t>(_channel <= 14 ? 0x0fff : 0x0ff0);
+  const uint32_t id = iwx_cmd_id(IWX_TLC_MNG_CONFIG_CMD, IWX_DATA_PATH_GROUP, 0);
+  iwx_tlc_config_cmd_v4 c4{};
+  iwx_tlc_config_cmd_v5 c5{};
+  iwx_tlc_config_cmd_v6 c6{};
+  void *body;
+  size_t size;
+  if (ver == 6) {
+    /* This firmware's version (it answers cmd_version 6). Station mask plus
+     * phy id name the station; the listener's phy context is phy 0. */
+    c6.sta_mask = htole32(1u << sta);
+    c6.phy_id = htole32(0);
+    c6.max_ch_width =
+        static_cast<uint8_t>(wide80 ? IWX_TLC_MNG_CH_WIDTH_80MHZ : IWX_TLC_MNG_CH_WIDTH_20MHZ);
+    c6.mode = static_cast<uint8_t>(vht ? IWX_TLC_MNG_MODE_VHT : IWX_TLC_MNG_MODE_HT);
+    c6.chains = chains;
+    c6.sgi_ch_width_supp = sgi;
+    c6.flags = htole16(flags);
+    c6.non_ht_rates = htole16(non_ht);
+    c6.ht_rates[IWX_TLC_NSS_1][IWX_TLC_MCS_PER_BW_80] = htole32(mcs);
+    if (s2) c6.ht_rates[IWX_TLC_NSS_2][IWX_TLC_MCS_PER_BW_80] = htole32(mcs);
+    body = &c6;
+    size = sizeof(c6);
+  } else if (ver == 5) {
+    /* 32-bit rates, station id (the layout Linux 6.12 builds). */
+    c5.sta_id = static_cast<uint8_t>(sta);
+    c5.max_ch_width =
+        static_cast<uint8_t>(wide80 ? IWX_TLC_MNG_CH_WIDTH_80MHZ : IWX_TLC_MNG_CH_WIDTH_20MHZ);
+    c5.mode = static_cast<uint8_t>(vht ? IWX_TLC_MNG_MODE_VHT : IWX_TLC_MNG_MODE_HT);
+    c5.chains = chains;
+    c5.sgi_ch_width_supp = sgi;
+    c5.flags = htole16(flags);
+    c5.non_ht_rates = htole16(non_ht);
+    c5.ht_rates[IWX_TLC_NSS_1][IWX_TLC_MCS_PER_BW_80] = htole32(mcs);
+    if (s2) c5.ht_rates[IWX_TLC_NSS_2][IWX_TLC_MCS_PER_BW_80] = htole32(mcs);
+    body = &c5;
+    size = sizeof(c5);
+  } else if (ver == 4) {
+    /* 16-bit rates, as TLC_MNG_CONFIG_CMD_API_S_VER_4 (the 22000 path's
+     * iwx_tlc_config_cmd_v4, byte for byte). */
+    c4.sta_id = static_cast<uint8_t>(sta);
+    c4.max_ch_width =
+        static_cast<uint8_t>(wide80 ? IWX_TLC_MNG_CH_WIDTH_80MHZ : IWX_TLC_MNG_CH_WIDTH_20MHZ);
+    c4.mode = static_cast<uint8_t>(vht ? IWX_TLC_MNG_MODE_VHT : IWX_TLC_MNG_MODE_HT);
+    c4.chains = chains;
+    c4.sgi_ch_width_supp = sgi;
+    c4.flags = htole16(flags);
+    c4.non_ht_rates = htole16(non_ht);
+    c4.ht_rates[IWX_TLC_NSS_1][IWX_TLC_MCS_PER_BW_80] = htole16(mcs);
+    if (s2) c4.ht_rates[IWX_TLC_NSS_2][IWX_TLC_MCS_PER_BW_80] = htole16(mcs);
+    body = &c4;
+    size = sizeof(c4);
+  } else {
+    /* No layout for this version: sending one of the above anyway makes the
+     * firmware assert (a version 5 body to a version 6 command was not
+     * answered at all and the UMAC died 2 s later, 2026-12-13). */
+    _log("aggregate: TLC version " + std::to_string(ver) +
+         " is not one this port builds; sending A-MPDUs without a firmware rate table");
+    return EINVAL;
+  }
+  /* Asynchronous, as iwlwifi sends it (CMD_ASYNC in mld/tlc.c and on the
+   * 22000 path here): the firmware does not answer this command, so waiting
+   * for one would only stall the send loop. */
+  const int err = send_cmd(id, body, size, false, nullptr);
+  _log("aggregate: rate control (TLC v" + std::to_string(ver) + ") for peer station " + std::to_string(sta) +
+       (err ? " refused (" + std::to_string(err) + ")" : "") + ", " +
+       (vht ? (wide80 ? "VHT 80" : "VHT 20") : "HT") + ", MCS " + (vht ? "4..9" : "4..7") +
+       (s2 ? ", 2 streams" : ", 1 stream"));
+  return err;
 }
 
 /* RX_BAID_ALLOCATION_CONFIG_CMD: the firmware reorders for this station+TID
@@ -2090,9 +2238,58 @@ bool IwxDevice::ensure_ba_station(const uint8_t peer[6]) {
 }
 
 bool IwxDevice::agg_setup(const uint8_t peer[6], bool vht80, bool mimo) {
-  if (use_mld()) return false;
+  if (use_mld() && !_card.mld_tx_agg) return false; /* BE211 measured, BE200 experimental */
   if (!_aggq.count || !_mac_added) return false;
   if (!nic_lock()) return false;
+  if (use_mld()) {
+    /* MLD / Bz listener: the peer already has a station on link 0 (created when
+     * it asked for a receive Block Ack), and SCD_QUEUE_CONFIG v3 takes that
+     * station id. On this firmware family the drive comes from the firmware's
+     * own rate control: iwlwifi leaves rate_n_flags at 0 for data to an
+     * associated station and handles TX A-MPDU entirely in the firmware
+     * (TX_AMPDU_SETUP_IN_HW, so its ampdu_action never sees a TX request), so
+     * the rate table (TLC) plus the station's A-MPDU limits are the whole
+     * configuration. One MPDU per ring entry, as on the 22000 path: the
+     * firmware chains consecutive entries of a BA queue into an A-MPDU. */
+    const int slot = bz_peer_station(peer, true);
+    if (slot < 0) {
+      nic_unlock();
+      _log("aggregate: no peer station for the A-MPDU queue");
+      return false;
+    }
+    const unsigned sta = bz_peer_sta_id(static_cast<unsigned>(slot));
+    /* The rate table is NOT sent here: measured on the BE211 (2026-12-13
+     * 09:41), with TLC configured before the ADDBA exchange the peer stopped
+     * answering -- 20 asks, 0 answers -- while the same code without TLC was
+     * answered on the first ask (08:45:53, 2 ms). So the negotiation runs as
+     * it does without a rate table, and agg_enable(true) installs it right
+     * before the first A-MPDU goes out. Since the whole link runs 1 SS (the
+     * fixed data rate is VHT80 MCS8) the table stays 1 SS as well. The BE200
+     * starts from the same 1 SS table; two streams on its FM radio are untested. */
+    /* The queue belongs to one station: sending to another peer moves it. */
+    if (_agg_queue_enabled && _agg_slot != slot && !bz_agg_queue_drop()) {
+      nic_unlock();
+      return false;
+    }
+    _agg_slot = slot;
+    _agg_tlc_vht = vht80 && _channel > 14;
+    _agg_tlc_two = false;
+    if (!_agg_queue_enabled) {
+      const int err = enable_queue(_aggq, static_cast<uint8_t>(sta), 0);
+      if (err) {
+        nic_unlock();
+        _log("aggregate: queue refused (" + std::to_string(err) + ")");
+        return false;
+      }
+      _agg_queue_enabled = true;
+      _agg_seq = static_cast<uint16_t>(_aggq.cur & 0xfff);
+      _log("aggregate: A-MPDU queue ready on peer station " + std::to_string(sta) + ", queue " +
+           std::to_string(_aggq.qid) + ", firmware rates after the peer agrees");
+    }
+    _ba_epoch++;
+    nic_unlock();
+    return true;
+  }
   bool ok = ensure_ba_station(peer);
   if (ok && !_agg_queue_enabled) {
     const int err = enable_queue(_aggq, 3, 0);
@@ -2163,6 +2360,27 @@ bool IwxDevice::agg_setup(const uint8_t peer[6], bool vht80, bool mimo) {
 }
 
 bool IwxDevice::agg_enable(bool on) {
+  if (use_mld()) {
+    /* The MLD listener has no legacy station 3 and no per-TID enable to clear:
+     * the queue added on the peer station already carries TID 0, so the
+     * aggregation flag is all radio_main needs from here. The firmware's rate
+     * table goes in at this point -- the peer has agreed, so the ADDBA
+     * exchange was not disturbed by it -- and every A-MPDU after this one has
+     * a rate the firmware picked. */
+    if (!_agg_queue_enabled) return false;
+    if (on && _agg_slot >= 0) {
+      const unsigned slot = static_cast<unsigned>(_agg_slot);
+      const unsigned sta = bz_peer_sta_id(slot);
+      /* The slot may have been reused by another peer since agg_setup: only a
+       * station built for sending carries the A-MPDU limits. */
+      if (_bz_peers[slot].used && _bz_peers[slot].tx_agg && !_bz_peers[slot].tx_tlc && nic_lock()) {
+        if (bz_peer_tlc(sta, _agg_tlc_vht, _agg_tlc_two) == 0) _bz_peers[slot].tx_tlc = true;
+        nic_unlock();
+      }
+    }
+    _agg_active = on;
+    return true;
+  }
   if (!_ba_station || !_agg_queue_enabled) return false;
   iwx_add_sta_cmd cmd{};
   cmd.sta_id = 3;
@@ -2196,6 +2414,9 @@ bool IwxDevice::agg_enable(bool on) {
 }
 
 bool IwxDevice::agg_pause(bool on) {
+  /* radio_main's own pause state already gates the queue in software; the MLD
+   * listener has no station flag to clear. */
+  if (use_mld()) return _agg_queue_enabled;
   if (!_ba_station) return false;
   iwx_add_sta_cmd cmd{};
   cmd.sta_id = 3;
@@ -2211,6 +2432,17 @@ bool IwxDevice::agg_pause(bool on) {
 }
 
 bool IwxDevice::agg_flush() {
+  if (use_mld()) {
+    if (!_agg_queue_enabled) return false;
+    /* TXPATH_FLUSH is addressed to the legacy station, so it cannot be used
+     * here. Restarting the bookkeeping is what the caller needs: the sequence
+     * numbers follow the ring, and the firmware drops what was queued for the
+     * peer station it is no longer sending to. */
+    _aggq.tail = _aggq.cur & (_aggq.count - 1);
+    _aggq.queued = 0;
+    _agg_seq = static_cast<uint16_t>(_aggq.cur & 0xfff);
+    return true;
+  }
   if (!_ba_station || !_agg_queue_enabled) return false;
   iwx_tx_path_flush_cmd cmd{};
   cmd.sta_id = htole32(3u);
@@ -2226,11 +2458,12 @@ bool IwxDevice::agg_flush() {
   return err == 0;
 }
 
-int IwxDevice::transmit_agg(const uint8_t *frame, size_t len, bool kick) {
+int IwxDevice::transmit_agg(const uint8_t *frame, size_t len, bool kick, const TxRate *rate) {
   if (!_agg_queue_enabled || _fw_error) return -1;
-  TxRate rate;
-  rate.kind = TxRate::Auto; /* the firmware's rate control picks */
-  const int slot = transmit_on(_aggq, frame, len, rate, false, kick);
+  TxRate r;
+  if (rate) r = *rate;
+  else r.kind = TxRate::Auto; /* the firmware's rate control picks (TLC) */
+  const int slot = transmit_on(_aggq, frame, len, r, false, kick);
   if (slot >= 0) {
     _agg_seq = static_cast<uint16_t>((_agg_seq + 1) & 0xfff);
     _agg_stats.frames++;
@@ -3246,13 +3479,31 @@ void IwxDevice::kick_data() {
   wr(IWX_HBUS_TARG_WRPTR, (_dataq.qid << 16) | _dataq.cur);
 }
 
-int IwxDevice::sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) {
+int IwxDevice::sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick) {
   if (!_sta_queue_enabled || _fw_error) return -1;
   if (_sta_paused) {
     _sta_pause_dropped++;
     return -1;
   }
-  return transmit_on(_staq, frame, len, rate, encrypt);
+  TxRate sent = rate;
+  /* BE211: a data frame to the associated station goes out with no driver rate.
+   * Measured on the BE211's Sc/WH firmware (TX_CMD v11) on 2026-12-05: forcing
+   * a rate with IWL_TX_FLAGS_CMD_RATE on a protected data frame killed the LMAC
+   * (ADVANCED_SYSASSERT blink2 0x002c8ed6 after 8 frames, with or without the
+   * firmware's encryption), while the same frames with rate_n_flags 0 and the
+   * firmware's own rate control ran 25 s clean, 171/171 acknowledged. Linux
+   * iwl_mld_fill_tx_cmd sets CMD_RATE only for injected frames or frames with
+   * no station and leaves rate_n_flags at 0 for data to an associated station.
+   * Management frames keep their fixed rate: those are proven on this hardware
+   * across families. */
+  if (_card.wh && (frame[0] & 0x0cu) == 0x08u) sent.kind = TxRate::Auto;
+  return transmit_on(_staq, frame, len, sent, encrypt, kick);
+}
+
+void IwxDevice::sta_kick_tx() {
+  if (!_sta_queue_enabled || _fw_error || _sta_paused) return;
+  plat_fence();
+  wr(IWX_HBUS_TARG_WRPTR, (_staq.qid << 16) | _staq.cur);
 }
 
 int IwxDevice::transmit_on(TxRing &ring, const uint8_t *frame, size_t len, const TxRate &rate,
@@ -3310,6 +3561,14 @@ int IwxDevice::transmit_on(TxRing &ring, const uint8_t *frame, size_t len, const
       rnf |= new_format ? (IWX_RATE_MCS_LEGACY_OFDM_MSK | uint32_t(ofdm_index(r))) : ofdm_plcp(r);
     }
   }
+
+  /* An A-MPDU carries one rate for the whole chain, so the firmware has to pick
+   * it: iwl_mld_fill_tx_cmd leaves rate_n_flags at 0 for data to an associated
+   * station and sets CMD_RATE only for injected frames. Measured on the BE211
+   * (2026-12-13): 140 aggregation frames sent with CMD_RATE at a fixed VHT rate
+   * all went out as single MPDUs ("0 Block Acks, largest 0, 140 singles"), and
+   * forcing a rate is the combination that asserted the LMAC on 2026-12-05. */
+  if (rate.kind == TxRate::Auto && mld_path()) rnf = 0;
 
   /* TX command: version 7 (22000) or 8 (AX210 family, 16-bit flags and a
    * 32-bit offload word), the 802.11 header right behind it (iwx_tx). */
@@ -3455,8 +3714,11 @@ int IwxDevice::poll() {
     }
     /* The card wants the free index in multiples of 8 (iwx_notif_intr). */
     const unsigned frontier = _rx_inflight.empty() ? _rx_cur : _rx_inflight.front();
-    const unsigned w = frontier == 0 ? IWX_RX_MQ_RING_COUNT - 1 : frontier - 1u;
-    ring_rx_doorbell(w & ~7u);
+    const unsigned w = (frontier == 0 ? IWX_RX_MQ_RING_COUNT - 1 : frontier - 1u) & ~7u;
+    if (w != _last_rx_doorbell) {
+      _last_rx_doorbell = w;
+      ring_rx_doorbell(w);
+    }
   }
   return handled;
 }
@@ -3941,7 +4203,10 @@ void IwxDevice::check_health() {
   if (!_open || _fw_error) return;
   std::string what;
   const int st = fw_error_state(what);
-  if (st == 0) return;
+  if (st == 0) {
+    note_tx_stall();
+    return;
+  }
   if (st == 2) {
     _log("the card stopped answering (" + what + ")");
     _fw_error = true;
@@ -3953,6 +4218,25 @@ void IwxDevice::check_health() {
              : "") +
        ", FH_INT_STATUS " + hex(rd(IWX_CSR_FH_INT_STATUS)));
   _fw_error = true;
+  dump_error_tables();
+}
+
+/* #286: an AX210 stops reporting TX status on channel 149 with no error cause
+ * set. Ten seconds in, before the service restarts the radio (15 s), log the
+ * registers and the firmware's program counters once. Only reads. */
+void IwxDevice::note_tx_stall() {
+  if (_stall_logged) return;
+  const uint64_t finished = _tx_stats.acked + _tx_stats.failed;
+  const uint64_t now = now_us();
+  if (!_stall_since || finished != _stall_seen || _tx_stats.submitted < finished + 32) {
+    _stall_seen = finished;
+    _stall_since = now;
+    return;
+  }
+  if (now - _stall_since < 10000000) return;
+  _stall_logged = true;
+  _log("transmit stall: CSR_INT " + hex(rd(IWX_CSR_INT)) + ", FH_INT " + hex(rd(IWX_CSR_FH_INT_STATUS)) +
+       ", GP_CNTRL " + hex(rd(IWX_CSR_GP_CNTRL)));
   dump_error_tables();
 }
 

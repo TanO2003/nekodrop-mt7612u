@@ -50,11 +50,11 @@ powershell -ExecutionPolicy Bypass -File report.ps1
 | 场景 | 怎么拿 |
 |---|---|
 | Apple ID 登录失败 | 设置 → 账号 → **导出登录日志…**（已脱敏） |
-| 安卓手机找不到（互传联盟） | 设置 → 互传与中继 → **扫描并导出互传诊断…**（已脱敏） |
+| OPPO / 一加 / 真我手机找不到（OPPO 互传） | 设置 → 互传与中继 → **扫描并导出互传诊断…**（已脱敏） |
 | 一键还原失败 | `C:\ProgramData\nekodrop\restore.log` |
 | 安装失败 | `C:\ProgramData\nekodrop\install.log` |
 
-一般情况下诊断报告已经自动收录了服务、radio、AirDrop 引擎、安装和还原的日志，不需要手动去找。
+一般情况下诊断报告已经自动收录了服务、radio、传输引擎（含蓝牙广播/暂停/恢复与第三方模块日志）、安装和还原的日志，不需要手动去找。从 v3.1.7 起，端口冲突等报错也会标明具体是哪个互传协议出错，不再笼统归到 AirDrop 名下（[#481](https://github.com/zheznanohana/nekodrop/issues/481)、[#489](https://github.com/zheznanohana/nekodrop/issues/489)）。
 
 ## 报告里的这两行是什么意思
 

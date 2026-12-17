@@ -7,10 +7,6 @@ namespace NekoDrop.Service;
 
 public sealed partial class Supervisor
 {
-
-    /// <summary>The card runs nekodrop's kernel Wi-Fi driver (nekodrop-wlan.sys).</summary>
-    static bool KernelDriver => Card.Find() is { } k && Card.ByKernelDriver(k);
-
     /// <summary>What nekodrop-radio-mtk says when every register reads 0xffffffff (mtk_dev.cpp, kOffBus).</summary>
     internal const string OffBusMarker = "the card stopped answering on PCIe";
     const string OffBusDetail = "The Wi-Fi card stopped responding (it is off the PCIe bus). Shut the PC down, " +
@@ -60,7 +56,6 @@ public sealed partial class Supervisor
 
     bool EnsureVendorDriver(bool reconnect = false, bool resetCard = true, int epoch = -1, Task? tapRelease = null)
     {
-        if (UsesUsbOnly) return true;
         lock (_lock) _vendorDriverReturned = false;
         if (_takenCard is { } taken && DeferPendingBind(taken, epoch)) return false;
         var card = Card.Find(_takenCard?.InstanceId);
@@ -70,8 +65,14 @@ public sealed partial class Supervisor
             Say("Wi-Fi: the PCI card being returned is not present");
             return false;
         }
+        // USB adapters without a custom proxy INF stay on their native driver (e.g. WinUSB).
+        if (card.Profile.Bus == CardCatalog.UsbBus && string.IsNullOrEmpty(card.Profile.ProxyInfName))
+        {
+            lock (_lock) { _vendorDriverReturned = true; _takenCard = null; }
+            return true;
+        }
         // Ours (running or not), or left with no driver by a failed bind: the vendor's driver goes back on.
-        var ours = Card.BoundToProxy(card) || Card.ByKernelDriver(card);
+        var ours = Card.BoundToProxy(card);
         if (!ours && card.InfPath != "")
         {
             if (reconnect && resetCard)
@@ -149,15 +150,19 @@ public sealed partial class Supervisor
             Card.Bind(card.HardwareId, fullInf);
             Say($"Wi-Fi: driver binding returned after {bindWatch.ElapsedMilliseconds} ms");
             if (DeferPendingBind(card, epoch)) return false;
-            var confirmed = ConfirmVendorDriver(card, fullInf, reconnect, epoch, tapRelease);
+            var confirmed = ConfirmVendorDriver(card, fullInf, reconnect, epoch, tapRelease,
+                                                restartAfterBind: reconnect && resetCard && Chip.Traits.FinishScanBeforeStop);
             if (confirmed && !reconnect)
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(60), card.InstanceId));
+            // The vendor driver comes back with the wake settings at their defaults (#412).
+            if (confirmed) _ = Task.Run(() => WlanWake.Sync(Say, card.InstanceId, TimeSpan.FromSeconds(30)));
             return confirmed;
         }
         catch (Exception e) { Say("giving the card back failed: " + e.Message); return false; }
     }
 
-    bool ConfirmVendorDriver(Card.Info target, string inf, bool reconnect, int epoch, Task? tapRelease, Card.Info? observed = null)
+    bool ConfirmVendorDriver(Card.Info target, string inf, bool reconnect, int epoch, Task? tapRelease,
+                             Card.Info? observed = null, bool restartAfterBind = false)
     {
         var elapsed = Stopwatch.StartNew();
         do
@@ -166,6 +171,15 @@ public sealed partial class Supervisor
             observed ??= Card.Find(target.InstanceId);
             if (Card.VendorDriverStarted(observed, target.InstanceId, inf))
             {
+                if (restartAfterBind)
+                {
+                    restartAfterBind = false;
+                    Say("Wi-Fi: restarting the MT792x device after an unclean radio shutdown");
+                    Card.Restart(target.InstanceId);
+                    elapsed.Restart();
+                    observed = null;
+                    continue;
+                }
                 CancellationToken token;
                 lock (_lock)
                 {
@@ -311,7 +325,7 @@ public sealed partial class Supervisor
                 {
                     var card = Card.Find();
                     if (card is { InfPath: not "" } && string.Equals(card.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase) &&
-                        !Card.BoundToProxy(card) && !Card.ByKernelDriver(card))
+                        !Card.BoundToProxy(card))
                     {
                         Card.Restart(card.InstanceId);
                         if (token.IsCancellationRequested || (epoch >= 0 && epoch != Volatile.Read(ref _wifiEpoch))) return false;

@@ -52,13 +52,13 @@ nekodrop drives the card itself and runs two "virtual interfaces" on it: one for
 
 ### Why some cards join only 5 GHz
 
-MediaTek MT7902, MT7925 / RZ717 and MT7922 / RZ616 can **only join a router's 5 GHz band** in Concurrent mode (see [Supported cards](Supported-Cards-en)). If your Wi-Fi is 2.4 GHz only, Concurrent can't connect; nekodrop falls back to On demand and tells you why ([#162](https://github.com/zheznanohana/nekodrop/issues/162)). Turn on the router's 5 GHz band, or use On demand. Intel cards don't have this limit.
+MediaTek MT7902, MT7925 / RZ717, MT7922 / RZ616 and MT7920 can **only join a router's 5 GHz band** in Concurrent mode (see [Supported cards](Supported-Cards-en)). If your Wi-Fi is 2.4 GHz only, Concurrent can't connect; nekodrop falls back to On demand and tells you why ([#162](https://github.com/zheznanohana/nekodrop/issues/162)). Turn on the router's 5 GHz band, or use On demand. Intel cards don't have this limit.
 
 ### Cards without Concurrent mode
 
-BE200, MT7921 / RZ608, MT7927 / RZ738 and all Realtek cards (RTL8852CE, RTL8852BE, RTL8922AE) run on demand only. If you choose Concurrent, nekodrop still runs on demand and shows "Running on demand". That's not a fault.
+BE200, MT7921 / RZ608, MT7927 / RZ738 and all Realtek cards (RTL8852CE, RTL8852BE, RTL8822CE, RTL8922AE) run on demand only. If you choose Concurrent, nekodrop still runs on demand and shows "Running on demand". That's not a fault.
 
-BE201 can use Concurrent, but it's experimental: large files from an iPhone can stall, so switch to On demand to receive those.
+BE201 and Panther Lake BE211 (`8086:E440`) can use Concurrent, though it is still experimental; on BE201, large files from an iPhone can stall in Concurrent, so switch to On demand to receive those.
 
 ## On-demand mode
 
@@ -68,7 +68,7 @@ Day to day the card stays with the vendor's Windows driver, and internet works e
 - you open the nekodrop window or expand the floating drop window;
 - an iPhone nearby opens the AirDrop share sheet: the PC hears its **Bluetooth** advertisement and takes the card so the iPhone can see you.
 
-While the card is borrowed, **Windows loses Wi-Fi** and the taskbar Wi-Fi icon disappears for a while. After the transfer, once idle, the card goes back to Windows and Windows reconnects by itself. Static IPv4 settings are kept. Enterprise / campus (802.1X) sign-ins are kept too since v2.7.12, though you may have to enter yours once more after updating ([#334](https://github.com/zheznanohana/nekodrop/issues/334)). Quitting nekodrop from the tray also gives the card back.
+While the card is borrowed, **Windows loses Wi-Fi** and the taskbar Wi-Fi icon disappears for a while. After the transfer, once idle, the card goes back to Windows and Windows reconnects to the Wi-Fi it was on before ([#473](https://github.com/zheznanohana/nekodrop/issues/473)). Static IPv4 settings are kept. Enterprise / campus (802.1X) sign-ins are kept too since v2.7.12, though you may have to enter yours once more after updating ([#334](https://github.com/zheznanohana/nekodrop/issues/334)). Quitting nekodrop from the tray also gives the card back.
 
 **Two settings you can tune** (Settings → Network):
 

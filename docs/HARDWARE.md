@@ -29,17 +29,20 @@ a card or administrator rights.
 | Cards | PCI IDs | Feasibility | What is missing |
 |---|---|---|---|
 | Intel QnJ, SnJ, Ma `2729` | `8086:2720` `2726` `2729` | depends on upstream | `iwxradio/src/cards.h` knows them, but ForbiddenItlwm ships no firmware for them (QuQnj API 48, SoSnj and Ma API 63). `8086:7E40` (Ma + GF, "AX211") runs experimentally on linux-firmware `ma-b0-gf-a0-89`: AX210 transport with the MLD command set. |
-| Intel Wi-Fi 7: BE200 (discrete), BE201 (CNVi) | `8086:272B` `A840` | **built-in, experimental** | The Bz/MLD radio path shared with the AX203; firmware from linux-firmware (fetch-deps). BE201 runs Concurrent as an experiment (docs/BE200.md lists what is open) and the BE200 stays on demand; AirDrop is verified both ways on one PC (Lunar Lake laptop). |
-| Intel Wi-Fi 7: BE211, Panther Lake CNVi | `8086:A840` (WH radio) `E440` … | not supported | BE211 shares `A840` with the BE201 but needs other firmware; ForbiddenItlwm has no Wi-Fi 7 driver. |
+| Intel Wi-Fi 7: BE200 (discrete), BE201 (CNVi) | `8086:272B` `A840`, and `7740` subsystems `00E0`/`00E4`/`00E8`/`00EC` | **built-in, experimental** | The Bz/MLD radio path shared with the AX203; firmware from linux-firmware (fetch-deps). BE201 runs Concurrent as an experiment (docs/BE200.md lists what is open) and the BE200 stays on demand; AirDrop is verified both ways on one PC (Lunar Lake laptop, `A840`); the `7740` BE201 (FM radio, #347) shares that path and has not been run on `7740` hardware yet. |
+| Intel on Panther Lake CNVi: BE211 (Wi-Fi 7), AX211 (subsystem `0094`) | `8086:E440` | **built-in, experimental** | WH or GF radio on the Bz/MLD path; firmware from linux-firmware (fetch-deps). |
+| Intel Wi-Fi 7: BE211 on Lunar Lake | `8086:A840` (WH radio) | not supported | Shares `A840` with the BE201 but needs other firmware. |
 | **Intel Wi-Fi 6 AX203 on Arrow Lake** (Bz/MLD) | `8086:7740` | **built-in, tested** | Its Bz-hr firmware comes from linux-firmware (fetch-deps); the MLD radio path is shared with the BE200. |
 | Another Intel device ID | `8086:*` | maybe easy | If upstream has firmware for it, adding the ID to `cards.h`, `CardCatalog.cs`, the register proxy's INF and `install.ps1` may be all. The report says *an Intel device ID nekodrop does not know*: please post it. |
 | **Realtek RTL8852CE** | `10EC:C852` | **built-in (on-demand)** | Native dual-binary backend (`nekodrop-radio-rtl.exe`, from winawdl/devourer) is built and offline-tested in CI; awaiting real-hardware confirmation inside nekodrop. See below. |
 | **Realtek RTL8922AE** | `10EC:8922` | **built-in, experimental (on demand)** | The Linux `rtw89` port (`nekodrop-radio-rtw89.exe`) has passed two-way AirDrop tests with an iPhone. See the [RTL8922AE guide](RTL8922AE.md) for firmware, Block Ack and benchmarks. |
-| Other Realtek (RTL8852AE, RTL8851BE, RTL8821CE/8822CE…) | `10EC:*` | low | These chips need a user-mode Windows radio backend. |
+| **Realtek RTL8822CE** | `10EC:C822` | **built-in, experimental (on demand)** | Wi-Fi 5 card on `nekodrop-radio-rtl.exe` (devourer, 88xx ring plane). Two-way AirDrop with an iPhone tested on one PC ([#462](https://github.com/zheznanohana/nekodrop/pull/462)). |
+| Other Realtek (RTL8852AE, RTL8851BE, RTL8821CE…) | `10EC:*` | low | These chips need a user-mode Windows radio backend. |
 | MediaTek MT7921/7922/7925/7902, AMD RZ608/616/717 | `14C3:*` | low (long project) | No user-mode Windows driver exists. Would be a port of Linux `mt76` (registers, DMA, firmware, power) with nobody here owning the hardware. |
 | Qualcomm (FastConnect 6800/6900/7800), Atheros | `17CB:*` `168C:*` | low | No user-mode Windows driver path. |
 | Broadcom | `14E4:*` | very low | No open driver path on Windows. |
-| USB adapters | `USB\VID_*` | not planned | The register proxy and the DMA code are PCIe only. |
+| **Realtek RTL8832CU / RTL8852CU USB** (C8852C die) | `USB\VID_2357&PID_0150` | **built-in, experimental (on demand)** | The RTL USB radio (`nekodrop-radio-rtl.exe --usb 2357:0150`) drives the C8852C die over libusb/WinUSB, with no PCIe register proxy and no BAR. Needs a WinUSB binding (administrator); the card is offline while AirDrop has it and is handed back to the Realtek/TP-Link driver afterwards. |
+| Other USB adapters | `USB\VID_*` | not planned | The register proxy and the DMA code are PCIe only; other USB chips need their own transport. |
 
 ### Realtek RTL8852CE
 
@@ -82,6 +85,23 @@ behavior, while RTL8852CE runs `radio\nekodrop-radio-rtl.exe` (winawdl's
    `uninstall.ps1` and `report.ps1` all include `nekodrop-radio-rtl`. All
    three scripts' `-SelfTest` suites run offline under Windows PowerShell 5.1
    in `scripts/build-installer.ps1`.
+
+### Realtek RTL8832CU (USB)
+
+The RTL8832CU (USB `2357:0150`, C8852C die, the same silicon as the PCIe
+RTL8852CE) runs on the same `nekodrop-radio-rtl.exe` daemon with `--usb vid:pid`.
+`scripts/patch-radio-usb.py` adds the Kestrel USB transport to winawdl's radio
+before `scripts/build-radio-rtl.ps1` builds it: libusb (WinUSB on Windows) ->
+`claim_interface_reset_reopen` -> `WiFiDriver::CreateRadio`, the same `IRadio`
+the PCIe path serves. The pipe protocol, block-ack session and rate ladder are
+transport-agnostic; only the PCIe doorbell batching has no USB counterpart and
+is skipped. USB has no BAR, so the register proxy is not involved.
+
+The card binds to the system WinUSB function driver through `nekodrop_winusb.inf`
+(provider `winairdrop project`); binding and takeover need administrator rights.
+It is on-demand only: the card is offline while AirDrop has it, then is handed
+back to the vendor driver (provider matches `Realtek` / `TP-Link`).
+`install.ps1` / `report.ps1` classify `2357:0150` as `supported-rtl-usb`.
 
 ### The service's card catalog
 

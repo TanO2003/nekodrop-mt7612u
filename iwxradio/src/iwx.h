@@ -67,6 +67,9 @@ public:
    * client link activates, so only PHY 0 is created at start-up and
    * listener_ensure() adds the rest after association. False everywhere else. */
   bool late_listener() const { return _card.late_listener; }
+  /* Sc/WH (BE211): the firmware asserts on a VHT80 2SS data frame, so the
+   * AWDL rate ladder must stay at one stream. False for the FM radio. */
+  bool vht_single_stream() const { return _card.vht_1ss; }
   /* True when AWDL can transmit and receive now: the late listener is up, or
    * the card always keeps its listener. */
   bool awdl_listener_ready() const {
@@ -119,7 +122,7 @@ public:
   bool agg_pause(bool on);
   /* Flushes TID 0 of the peer station (after DELBA so SSN restarts cleanly). */
   bool agg_flush();
-  int transmit_agg(const uint8_t *frame, size_t len, bool kick = true);
+  int transmit_agg(const uint8_t *frame, size_t len, bool kick = true, const TxRate *rate = nullptr);
   void kick_agg();
   unsigned agg_queued() const { return _aggq.queued; }
   /* Up to 128 in flight (two BA windows), leaving 16 slots of headroom on AX210's 128-entry ring. */
@@ -156,6 +159,13 @@ public:
   const std::string &current_country() const { return _current_mcc; }
   /* IWX_NVM_CHANNEL_* flags the firmware last reported for a channel (6, 36, 44, 149). */
   uint32_t channel_flags(uint8_t channel) const { return _chan_flags[channel]; }
+  /* The widest channel the firmware's own regulatory table allows here (0 when
+   * it has not reported one yet). This is the cap the station link must respect:
+   * the WH firmware raises LMAC ADVANCED_SYSASSERT when the association's PHY
+   * context is wider than the country allows -- China permits only 80 MHz on
+   * channel 44, and an AP that advertises 160 there took the card down two
+   * seconds after the join (data1 0x00016000, measured 2026-12-12). */
+  unsigned reg_max_width(uint8_t channel) const;
   /* Queues one frame (802.11 header first, no FCS). False if the ring is full
    * or the frame is malformed. */
   bool transmit(const uint8_t *frame, size_t len, const TxRate &rate) {
@@ -179,7 +189,18 @@ public:
     _sta.ht = p.ht;
     _sta.vht = p.vht;
     _sta.mimo = p.mimo;
-    _sta.width = (_sta_shared_binding && p.width > _width) ? _width : p.width;
+    /* Never wider than the country allows on this channel. The AP's capability
+     * says what it could do, not what the firmware will accept: widening the
+     * station's PHY context past the MCC table asserts the LMAC. */
+    unsigned width = p.width;
+    const unsigned cap = _card.wh ? reg_max_width(p.channel) : 0;
+    if (cap && width > cap) {
+      _log("station: this country allows " + std::to_string(cap) + " MHz on channel " +
+           std::to_string(p.channel) + "; joining at " + std::to_string(cap) +
+           " MHz instead of the AP's " + std::to_string(width) + " MHz");
+      width = cap;
+    }
+    _sta.width = (_sta_shared_binding && width > _width) ? _width : width;
     _sta.beacon_int = p.beacon_int;
     _sta.he = p.he && sta_he_capable();
     _sta.ap_he = p.ap_he;
@@ -200,8 +221,8 @@ public:
   uint64_t sta_ring_full() const { return _sta_ring_full; }
   unsigned sta_ring_queued() const { return _staq.queued; }
   bool sta_tx_has_room() const {
-    return _sta_queue_enabled && !_fw_error && !_sta_paused && _staq.count > 2 &&
-           _staq.queued < _staq.count - 2;
+    const unsigned cap = _staq.count > 2 ? (_staq.count - 2 < 48u ? _staq.count - 2 : 48u) : 0u;
+    return _sta_queue_enabled && !_fw_error && !_sta_paused && _staq.queued < cap;
   }
   unsigned sta_tx_failed() const { return _sta_tx_failed; }
   unsigned sta_tx_submitted() const { return _sta_tx_submitted; }
@@ -209,7 +230,8 @@ public:
   uint32_t sta_tx_ba_notifs() const { return _sta_agg_notifs; }
   /* `encrypt`: the station's keys are installed and the frame carries the
    * protected bit; the firmware adds the CCMP header and MIC. */
-  int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt);
+  int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick = true);
+  void sta_kick_tx();
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window);
   bool sta_remove_rx_ba(unsigned tid);
   /* Station TX A-MPDU / Block Ack on TID 0 (QoS Data, gated by DataPlaneAccel). */
@@ -217,11 +239,13 @@ public:
   bool sta_tx_agg_setup();
   bool sta_tx_agg_enable(bool on);
   bool sta_tx_agg_flush();
-  bool sta_tx_agg_ready() const { return _sta_agg_queue_enabled && _sta_agg_active; }
+  bool sta_fw_ba() const;
+  bool sta_tx_agg_ready() const { return _sta_agg_queue_enabled && (_sta_agg_active || sta_fw_ba()); }
   uint16_t sta_tx_agg_seq() const { return _sta_agg_seq; }
   unsigned sta_tx_agg_queued() const { return _sta_aggq.queued; }
   unsigned sta_tx_agg_cap() const {
-    return _sta_aggq.count > 16u ? ((_sta_aggq.count - 16u) < 128u ? (_sta_aggq.count - 16u) : 128u) : 0u;
+    const unsigned room = _sta_aggq.count > 16u ? _sta_aggq.count - 16u : 0u;
+    return (sta_fw_ba() || room < 128u) ? room : 128u;
   }
   int sta_transmit_agg(const uint8_t *frame, size_t len, bool encrypt, bool kick = true);
   void sta_kick_tx_agg();
@@ -271,7 +295,7 @@ public:
 
 private:
   struct TxRing {
-    DmaBuf desc, bc_tbl, cmd;
+    DmaBuf desc, bc_tbl;
     std::vector<DmaBuf> payload; /* one 4 KiB page per slot */
     std::vector<DmaBuf> cmd_slot; /* data ring: one page per slot for the TX command */
     unsigned count = 0, qid = 0, cur = 0, tail = 0, queued = 0;
@@ -359,8 +383,12 @@ private:
   int disable_queue(uint8_t sta_id, uint8_t tid);
   /* Bz receive Block Ack: one firmware station per AWDL peer (stations
    * IWX_BZ_PEER_STA_ID..), and the firmware's BAID allocation/release. */
-  int bz_peer_station(const uint8_t peer[6]);
+  int bz_peer_station(const uint8_t peer[6], bool tx_agg = false);
+  int bz_peer_sta_cfg(unsigned sta, const uint8_t peer[6], bool tx_agg);
+  int bz_peer_tlc(unsigned sta, bool vht, bool two);
   bool bz_peer_drop(unsigned slot);
+  /* Takes the A-MPDU queue off the peer station it is bound to (MLD listener). */
+  bool bz_agg_queue_drop();
   void bz_recount_ba_tids();
   int bz_baid_add(unsigned sta_id, unsigned tid, uint16_t ssn, uint16_t window, uint32_t &baid);
   int bz_baid_remove(uint32_t baid, unsigned tid, unsigned sta_id);
@@ -390,7 +418,6 @@ private:
   /* A received MPDU into Block Ack reordering, then up (emit_rx). */
   void rx_in(const RxFrame &f, uint32_t reorder_data, bool amsdu, bool last_subframe);
   void emit_rx(const RxFrame &f);
-  void sta_reorder_close_all();
   void handle_tx_resp(const uint8_t *payload, size_t len, unsigned slot);
   int transmit_on(TxRing &ring, const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt,
                   bool kick = true);
@@ -399,6 +426,7 @@ private:
                   uint32_t action);
   int sta_mac_cmd(uint32_t action, bool assoc);
   int enable_queue(TxRing &ring, uint8_t sta_id, uint8_t tid);
+  void note_tx_stall();
   void dump_error_tables();
   bool read_mem(uint32_t addr, uint32_t *out, unsigned dwords);
 
@@ -451,6 +479,7 @@ private:
   size_t _rx_buf_bytes = 4096;
   std::vector<DmaBuf> _fw_sections; /* kept until the card is reset */
   unsigned _rx_cur = 0;
+  unsigned _last_rx_doorbell = ~0u;
   std::vector<unsigned> _rx_inflight; /* buffers being handled, oldest first (re-entrant poll) */
   TxRing _cmdq, _dataq, _staq, _sta_aggq, _aggq;
   bool _sta_agg_queue_enabled = false;
@@ -459,6 +488,11 @@ private:
   uint32_t _sta_agg_notifs = 0;
   bool _agg_queue_enabled = false;
   bool _agg_active = false;
+  /* MLD listener: where the peer station is, and how its rate table (TLC) is
+   * asked for once the peer has agreed to a Block Ack session. */
+  int _agg_slot = -1;
+  bool _agg_tlc_vht = false;
+  bool _agg_tlc_two = false;
   bool _agg_he80_active = false;
   bool _he80_fallback = false;
   uint16_t _agg_seq = 0;
@@ -497,12 +531,15 @@ private:
   unsigned _width = 20;
   std::array<uint8_t, 6> _address{};
   TxStats _tx_stats;
+  /* Transmit stall (#286), noted once by check_health(). */
+  uint64_t _stall_seen = 0, _stall_since = 0;
+  bool _stall_logged = false;
   StaParams _sta{};
   bool _sta_phy_added = false, _sta_mac_added = false, _sta_binding_added = false,
        _sta_link_added = false, _sta_link_active = false,
        _sta_sta_added = false, _sta_queue_enabled = false, _sta_shared_binding = false,
        _sta_assoc = false, _sta_tlc = false, _sta_session_prot = false, _sta_mfp = false,
-       _sta_paused = false;
+       _sta_paused = false, _sta_skip_dtim_unsupported = false;
   unsigned _sta_pause_dropped = 0;
   unsigned _tlc_notif_logged = 0;
   uint64_t _sta_tx_media_us = 0, _sta_tx_retries = 0, _sta_tx_rts_fail = 0, _sta_ring_full = 0;
@@ -527,6 +564,8 @@ private:
     uint8_t token[8] = {};
     uint32_t baid[8] = {};
     uint64_t last_us = 0;
+    bool tx_agg = false; /* the station carries the transmit A-MPDU limits */
+    bool tx_tlc = false; /* the station has a firmware rate table (TLC) */
   };
   static constexpr unsigned kBzPeers = 4;
   /* Ma: peers from station 4, since 2 is the monitor (broadcast) station and

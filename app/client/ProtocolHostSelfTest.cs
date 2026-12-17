@@ -22,6 +22,7 @@ static class ProtocolHostSelfTest
         public void SendFiles(string id, string peer, IReadOnlyList<string> files) => Calls.Add($"files {peer}");
         public void SendUrls(string id, string peer, IReadOnlyList<string> urls) => Calls.Add($"urls {peer}");
         public void SetRadioYield(bool yield) => Calls.Add("yield " + yield);
+        public void NotifyServiceState(JsonObject state) => Calls.Add("state " + (string?)state["radio"]);
         public void Dispose() { Disposed = true; Log?.Invoke(name + " disposed"); }
         public void Raise(JsonObject o) => Event?.Invoke(o);
     }
@@ -71,8 +72,10 @@ static class ProtocolHostSelfTest
         Check(host.Send("y", "b:peer", ["f"], urls: false) && events.Contains(("b", "send")), "send to an unloaded protocol reports failure");
         Check(host.IsUntrustedRequest("br:1") && !host.IsUntrustedRequest("ar:1"), "untrusted names follow the spec");
         bReady = true;
+        host.NotifyServiceState(new JsonObject { ["radio"] = "on" });
+        Check(a.Calls.Contains("state on"), "service state reaches live engines");
         host.Apply(s);
-        Check(created.ContainsKey("b"), "a requirement that appears later is noticed on the next apply");
+        Check(created.ContainsKey("b") && created["b"].Calls.Contains("state on"), "a requirement that appears later is noticed on the next apply and receives cached service state");
 
         created["a"].Raise(new JsonObject { ["event"] = "peer" });
         Check(events.Contains(("a", "peer")), "engine events reach the host with the protocol name");
@@ -104,6 +107,13 @@ static class ProtocolHostSelfTest
         Check(created["b"].Disposed, "dispose unloads every engine");
         Check(resident.Disposed, "dispose ends resident engines too");
 
+        var peer = new Device { Id = "ls:1", Name = "NOVASTUDIO", Protocol = LocalSendEngine.ProtocolName };
+        Check(peer.RadarStatus == "LocalSend" && peer.Name == "NOVASTUDIO", "radar identifies the route without renaming");
+        peer.Protocol = "airdrop";
+        Check(peer.RadarStatus == "AirDrop", "radar follows protocol changes");
+        peer.Status = "42%";
+        Check(peer.RadarStatus == "42%", "transfer status takes priority");
+
         // The ask toast names the protocol a request came in on (it said "Quick Share" for every bridge).
         Check(App.ProtocolDisplayName(null) == "AirDrop", "an AirDrop request is named AirDrop");
         Check(App.ProtocolDisplayName(LocalSendEngine.ProtocolName) == "LocalSend", "a LocalSend request is named LocalSend");
@@ -112,6 +122,37 @@ static class ProtocolHostSelfTest
             Check(App.ProtocolDisplayName(name) is { Length: > 0 } shown && shown != "Quick Share" && shown != "AirDrop" && shown != name,
                   $"{name} requests get their own name");
         Check(L.F("ask.via", "Pixel", "LocalSend").Contains("LocalSend"), "ask.via shows the protocol");
+
+        // Disabled resident RustProtocol engines (especially xiaomi-lyra, #484) must stay inactive
+        // and never forward Look() / startup calls; failed starts must clear Active too.
+        var calls = new List<string>();
+        bool allowStart = false;
+        var lyra = new RustProtocol((method, args) =>
+        {
+            calls.Add($"{method}:{(string?)args["protocol"]}");
+            return Task.FromResult(allowStart || method != "protocol.start");
+        }, XiaomiLyraShareEngine.ProtocolName);
+        var disabledHost = new ProtocolHost([
+            new ProtocolSpec(
+                XiaomiLyraShareEngine.ProtocolName,
+                st => st.XiaomiShareOn,
+                XiaomiLyraShareEngine.IsPeer,
+                XiaomiLyraShareEngine.IsRequest,
+                () => Readiness.Yes,
+                () => lyra,
+                Resident: true),
+        ]);
+        var disabledSettings = new Settings { XiaomiShareOn = false };
+        disabledHost.Apply(disabledSettings);
+        disabledHost.Look(true);
+        Check(!lyra.Active && calls.Count == 0, "disabled resident xiaomi-lyra must not start or look");
+        disabledSettings.XiaomiShareOn = true;
+        lyra.StartAsync(disabledSettings).GetAwaiter().GetResult();
+        Check(!lyra.Active, "failed protocol.start must reset Active so subsequent Look() stays silent");
+        calls.Clear();
+        disabledHost.Look(true);
+        Check(!calls.Contains("protocol.look:xiaomi-lyra"), "inactive protocol after failed start must not send protocol.look");
+
         if (failures == 0) Console.WriteLine("protocol host self-test: ok");
         return failures == 0 ? 0 : 1;
     }

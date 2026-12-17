@@ -79,8 +79,8 @@ public sealed class ServiceConfig
     public bool StableAwdlAddress { get; set; } = true;
     /// <summary>
     /// Experimental station data-plane acceleration. It turns on both Intel
-    /// RX Block Ack reordering (sta.conf ba=1) and the two TAP writer threads
-    /// (sta.conf tap_writers=2). Off by default: it can raise multi-connection
+    /// RX Block Ack reordering (sta.conf ba=1) and the dedicated FIFO TAP writer
+    /// thread (sta.conf tap_writers=1). Off by default: it can raise multi-connection
     /// throughput to 150–200 Mbps, but adds TAP queueing jitter and CPU use.
     /// </summary>
     public bool DataPlaneAccel { get; set; }
@@ -115,8 +115,8 @@ public sealed class ServiceConfig
     public Guid? StationTapId { get; set; }
     /// <summary>
     /// The user's manual choice when the card is not recognized by its ID
-    /// (Settings, "Wi-Fi card"): its PCI hardware ID ("PCI\VEN_xxxx&amp;DEV_yyyy")
-    /// and a CardCatalog.ManualModels key; both "" for automatic.
+    /// (Settings, "Wi-Fi card"): its hardware ID ("PCI\VEN_xxxx&amp;DEV_yyyy" or
+    /// "USB\VID_xxxx&amp;PID_yyyy") and a CardCatalog.ManualModels key; both "" for automatic.
     /// </summary>
     public string ManualCard { get; set; } = "";
     public string ManualModel { get; set; } = "";
@@ -135,19 +135,11 @@ public sealed class ServiceConfig
     /// <summary>Intel's own INF (oemNN.inf), remembered when the card is first taken.</summary>
     public string VendorInf { get; set; } = "";
     /// <summary>
-    /// Experimental: drive a MediaTek MT7612U (MT76x2) USB adapter for AirDrop
-    /// through the user-mode USB radio (radio\nekodrop-radio-mt76x2u.exe) instead
-    /// of a PCI card. When on, the service runs a dedicated USB-only path that
-    /// never enumerates, binds the register proxy to, or takes any PCI card, so a
-    /// built-in Wi-Fi card (e.g. an Intel AX200 on an 802.1X network) is never
-    /// opened and keeps its connection. AirDrop runs on demand (the USB radio has
-    /// no Wi-Fi station). Off by default; needs the MT7612U bound to WinUSB and
-    /// the MT7662 firmware beside the radio. See docs/MT7612U-USB.md.
+    /// Developer switch (admin-writable service.json only): allows loading unsigned
+    /// local NPP-Radio v1 plugins from radios\ directories. Off by default.
     /// </summary>
-    public bool Mt76x2uUsb { get; set; }
-    /// <summary>The AWDL channel the MT7612U USB radio fixes on (6, 44 or 149); the
-    /// chip cannot hop on social-slot deadlines, so it stays here. Default 6.</summary>
-    public int Mt76x2uChannel { get; set; } = 6;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowUnsignedLocalRadioPlugins { get; set; }
 
     public static string Folder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "nekodrop");
@@ -195,6 +187,46 @@ public sealed class ServiceConfig
         new FileInfo(path).SetAccessControl(acl);
     }
 
+    private static readonly object WriteLock = new();
+
+    public static void WriteSecureAtomic(string path, ReadOnlySpan<byte> content)
+    {
+        lock (WriteLock)
+        {
+            EnsureSecureDirectory(Path.GetDirectoryName(path));
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+            RejectReparsePoint(tmp);
+            RejectReparsePoint(path);
+            try
+            {
+                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(content);
+                    fs.Flush();
+                }
+                LockAdminFile(tmp);
+                const int maxAttempts = 3;
+                for (int attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        File.Move(tmp, path, true);
+                        return;
+                    }
+                    catch (Exception e) when (attempt < maxAttempts && (e is IOException or UnauthorizedAccessException))
+                    {
+                        Thread.Sleep(50);
+                    }
+                }
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch (Exception) { }
+                throw;
+            }
+        }
+    }
+
     public static ServiceConfig Load()
     {
         try
@@ -208,15 +240,5 @@ public sealed class ServiceConfig
         return new();
     }
 
-    public void Save()
-    {
-        EnsureSecureDirectory();
-        var tmp = FilePath + ".tmp";
-        RejectReparsePoint(tmp);
-        RejectReparsePoint(FilePath);
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Options));
-        LockAdminFile(tmp);
-        File.Move(tmp, FilePath, true);
-        LockAdminFile(FilePath);
-    }
+    public void Save() => WriteSecureAtomic(FilePath, JsonSerializer.SerializeToUtf8Bytes(this, Options));
 }

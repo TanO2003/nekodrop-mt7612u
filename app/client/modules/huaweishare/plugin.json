@@ -1,5 +1,5 @@
 {
-  "api": 2,
+  "api": 3,
   "builtin": true,
   "id": "org.nekodrop.huaweishare",
   "module": "huaweishare",
@@ -9,10 +9,7 @@
   "kind": "transport",
   "category": "protocol",
   "files": [
-    "huaweishare"
-  ],
-  "requires": [
-    "python"
+    "nekodrop-huaweishare.exe"
   ],
   "publisher": "nekodrop project"
 }

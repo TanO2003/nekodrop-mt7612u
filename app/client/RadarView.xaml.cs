@@ -267,7 +267,7 @@ public partial class RadarView : UserControl
     void OnModel(object? s, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppModel.Air) or nameof(AppModel.Detail) or
-            nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.ContactsOnly) or nameof(AppModel.MtaOn) or nameof(AppModel.RelayOn) or nameof(AppModel.LocalSendOn) or nameof(AppModel.XiaomiOn)) Update();
+            nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.RadioDeaf) or nameof(AppModel.ContactsOnly) or nameof(AppModel.MtaOn) or nameof(AppModel.RelayOn) or nameof(AppModel.LocalSendOn) or nameof(AppModel.XiaomiOn)) Update();
     }
 
     void View_Checked(object sender, RoutedEventArgs e)
@@ -293,7 +293,8 @@ public partial class RadarView : UserControl
     {
         var air = A.Model.Air;
         var none = A.Model.Devices.Count == 0;
-        var mtaActive = A.Model.MtaOn || A.Model.LocalSendOn || A.Model.XiaomiOn; /* LAN sharing works without the radio */
+        var mtaActive = A.Model.MtaOn || A.Model.LocalSendOn || A.Model.XiaomiOn ||
+            A.Model.QuickShareOn || A.Model.HuaweiShareOn || A.Model.OtherProtocolOn; /* LAN sharing works without the radio */
         var ready = air == "ready" || (mtaActive && !none);
         var blocked = !mtaActive && air is "off" or "error" or "service_stopped" or "no_adapter";
         // The list shows devices only; every other state is drawn on the radar.
@@ -316,7 +317,7 @@ public partial class RadarView : UserControl
         if (air == "ready" && none)
         {
             title = L.T("radar.looking");
-            text = L.T(A.Model.ContactsOnly > 0 ? "radar.contactsOnly"
+            text = L.T(A.Model.RadioDeaf ? "radar.deaf" : A.Model.ContactsOnly > 0 ? "radar.contactsOnly"
                 : A.Model.DiscoveryBeaconUnavailable ? "radar.noBeacon" : "radar.lookingHint");
         }
         else if (air == "standby") { text = L.T("radar.standby"); button = L.T("radar.wake"); }

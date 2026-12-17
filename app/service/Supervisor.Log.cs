@@ -8,35 +8,13 @@ namespace NekoDrop.Service;
 public sealed partial class Supervisor
 {
 
-    static readonly object LogFileLock = new();
-    /// <summary>service.log moves to service.log.1 at this size (the radio adds ~3 lines every 5 s).</summary>
-    const long LogFileLimit = 8 * 1024 * 1024;
-
     void Say(string line)
     {
         Log?.Invoke(line);
-        try
-        {
-            ServiceConfig.EnsureSecureDirectory();
-            var logPath = Path.Combine(ServiceConfig.Folder, "service.log");
-            ServiceConfig.RejectReparsePoint(logPath);
-            // Several threads log at once (radio, awdld, watchdog): one writer at a time.
-            lock (LogFileLock)
-            {
-                if (File.Exists(logPath) && new FileInfo(logPath).Length > LogFileLimit)
-                {
-                    var old = logPath + ".1";
-                    ServiceConfig.RejectReparsePoint(old);
-                    File.Move(logPath, old, true);
-                }
-                // Invariant: a Saudi region would write the year 1448 (#384).
-                var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-                File.AppendAllText(logPath, $"{stamp} {line}{Environment.NewLine}");
-            }
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        ServiceLogger.Enqueue(line);
     }
+
+    static void FlushLogs() => ServiceLogger.Flush();
 
     /// <summary>
     /// The first lines of every service start: which build, on which Windows,
@@ -61,11 +39,7 @@ public sealed partial class Supervisor
         }
         catch (Exception) { }
         Say($"===== nekodrop service {version}; {windows}; mode {_cfg.Mode}, country \"{_cfg.Country}\" =====");
-        if (UsesUsbOnly)
-        {
-            Say("card: MediaTek MT7612U (USB)");
-            return;
-        }
+        RadioPluginHost.Reload(_root, _cfg.AllowUnsignedLocalRadioPlugins, Say);
         try
         {
             Card.Manual = (_cfg.ManualCard, _cfg.ManualModel);
@@ -82,9 +56,10 @@ public sealed partial class Supervisor
                 Say($"card: {card.InstanceId}; driver service {card.Service}, INF {Path.GetFileName(card.InfPath)} ({card.Provider}), problem {card.Problem}" +
                     $"; {p.VendorName} INF on record {Path.GetFileName(_cfg.VendorInf)}");
                 var c = p.Capabilities;
-                Say($"card profile: {p.VendorName} {p.FamilyName} ({p.VendorId}:{p.DeviceId}), radio {p.Chip} ({RadioBackends.VendorOf(p.Chip)} backend), " +
+                var radioDesc = p.PluginModule is { } pm ? $"plugin:{pm.PluginId}" : $"{p.Chip} ({RadioBackends.VendorOf(p.Chip)} backend)";
+                Say($"card profile: {p.VendorName} {p.FamilyName} ({p.VendorId}:{p.DeviceId}), radio {radioDesc}, " +
                     $"concurrent {c.SupportsConcurrentWifi}, fast send {c.SupportsFastSend}, A-MPDU {c.SupportsAggregate}, " +
-                    $"kernel driver {c.SupportsKernelDriver}, register BAR >= 0x{c.MinBarBytes:x}");
+                    $"register BAR >= 0x{c.MinBarBytes:x}");
                 if (EffectiveMode() != _cfg.Mode)
                     Say($"mode: {p.VendorName} {p.FamilyName} cannot keep Wi-Fi beside AirDrop; runs {EffectiveMode()} instead of {_cfg.Mode}");
             }

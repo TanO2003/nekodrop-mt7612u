@@ -9,16 +9,14 @@ namespace NekoDrop;
 /// <summary>
 /// --module-sandbox-selftest: a real AppContainer from ModuleSandbox. A process in
 /// it talks over the pipes, may write the folder it was given and nothing else
-/// (not the user's temp folder), and is ended with its job. Python is tried too
-/// when nekodrop's bundled Python sits in a folder AppContainers may read.
+/// (not the user's temp folder), and is ended with its job.
 /// </summary>
 static class ModuleSandboxSelfTest
 {
     const string Id = "org.example.sandbox-selftest";
-    const string LanJson = """{"api":2,"id":"ID","name":"x","version":"1.0","kind":"transport","entry":{"type":"python","script":"b.py"},"permissions":["send-files"]}""";
+    const string LanJson = """{"api":2,"id":"ID","name":"x","version":"1.0","kind":"transport","entry":{"type":"exe","program":"b.exe"},"permissions":["send-files"]}""";
 
-    /// <summary><paramref name="pythonOverride"/>: test this python.exe (for example an installed nekodrop's).</summary>
-    public static int Run(string? pythonOverride = null)
+    public static int Run()
     {
         int fails = 0;
         void Check(bool ok, string what) { if (!ok) { fails++; Console.Error.WriteLine("FAIL " + what); } }
@@ -27,8 +25,8 @@ static class ModuleSandboxSelfTest
         Check(ModuleSandbox.ContainerName(new string('a', 64)).Length <= 64, "long ids fit in a container name");
         Check(ModuleSandbox.ContainerSid(Id) == ModuleSandbox.ContainerSid(Id) && ModuleSandbox.ContainerSid(Id).StartsWith("S-1-15-2-"), "container SID is stable");
         Check(ModuleSandbox.Quote("a b") == "\"a b\"" && ModuleSandbox.Quote(@"C:\x\") == @"C:\x\" && ModuleSandbox.Quote("say \"hi\"") == "\"say \\\"hi\\\"\"", "command-line quoting");
-        var lan = PluginManifest.Parse("""{"api":2,"id":"org.example.x","name":"x","version":"1.0","kind":"transport","entry":{"type":"python","script":"b.py"},"permissions":["send-files"]}""");
-        var web = PluginManifest.Parse("""{"api":2,"id":"org.example.y","name":"y","version":"1.0","kind":"transport","entry":{"type":"python","script":"b.py"},"permissions":["internet"]}""");
+        var lan = PluginManifest.Parse("""{"api":2,"id":"org.example.x","name":"x","version":"1.0","kind":"transport","entry":{"type":"exe","program":"b.exe"},"permissions":["send-files"]}""");
+        var web = PluginManifest.Parse("""{"api":2,"id":"org.example.y","name":"y","version":"1.0","kind":"transport","entry":{"type":"exe","program":"b.exe"},"permissions":["internet"]}""");
         Check(ModuleSandbox.Capabilities(lan).SequenceEqual(["S-1-15-3-3"]), "a share protocol gets the local network only");
         Check(ModuleSandbox.Capabilities(web).SequenceEqual(["S-1-15-3-1"]), "internet only with the internet permission");
         Check(ModuleSandbox.Capabilities(lan.Has, keptToLan: true).SequenceEqual(["S-1-15-3-3", "S-1-15-3-2"]), "the LAN of a public network with the firewall rule");
@@ -39,7 +37,8 @@ static class ModuleSandboxSelfTest
               !ModuleFirewall.IsOutside("255.255.255.255"), "the firewall rule leaves local addresses alone");
         Check(!ModuleFirewall.KeepsToLan("org.example.never-installed"), "no rule, no wider network");
         Check(ModuleSandbox.Capabilities(p => p == PluginPermissions.Wifi).Single().StartsWith("S-1-15-3-1024-"), "wifi has its capability");
-        Check(ModuleSandbox.Capabilities(p => p is PluginPermissions.Bluetooth or PluginPermissions.ClipboardRead).Length == 0, "what nekodrop does for a module opens nothing in the sandbox");
+        Check(ModuleSandbox.Capabilities(p => p is PluginPermissions.Bluetooth or PluginPermissions.ClipboardRead or PluginPermissions.ServiceState or PluginPermissions.NetworkEvents).Length == 0, "what nekodrop does for a module opens nothing in the sandbox");
+        Check(ModuleSandbox.Capabilities(p => p == PluginPermissions.SendUrls).SequenceEqual(["S-1-15-3-3"]), "send-urls gets the local network only");
         var denyFolder = ModuleSettings.Folder;
         ModuleSettings.Folder = Path.Combine(Path.GetTempPath(), "nekodrop-permissions-selftest-" + Environment.ProcessId);
         try
@@ -223,34 +222,10 @@ static class ModuleSandboxSelfTest
                 Check(stuck.WaitForExit(5000), "kill ends it");
             }
 
-            // nekodrop's own Python, where AppContainers can read it (an installed nekodrop).
-            var python = pythonOverride ?? Path.Combine(AppContext.BaseDirectory, "python", "python.exe");
-            if (File.Exists(python) && Readable(Path.GetDirectoryName(python)!))
             {
-                var py = new ProcessStartInfo(python) { WorkingDirectory = data };
-                foreach (var a in new[] { "-I", "-X", "utf8", "-u", "-c", "import sys;print(sys.stdin.readline().strip()[::-1])" }) py.ArgumentList.Add(a);
-                var got = new List<string>();
-                using var worker = ModuleSandbox.Start(Id, [], py, [data]);
-                var done = new ManualResetEventSlim();
-                worker.Output += l => { lock (got) got.Add(l.Trim()); };
-                worker.Exited += () => done.Set();
-                worker.BeginReading();
-                worker.WriteLine("abc");
-                Check(done.Wait(30000), "sandboxed Python ends");
-                Thread.Sleep(200);
-                lock (got) Check(got.Contains("cba"), "sandboxed Python reads and writes: " + string.Join(" | ", got));
-
-                // As a module reads a sent file: its size, then its content.
-                access.Grant("py", [sent]);
-                var read = new ProcessStartInfo(python) { WorkingDirectory = data };
-                foreach (var a in new[] { "-I", "-X", "utf8", "-u", "-c", "import os,sys;p=sys.argv[1];print(os.path.isfile(p),os.path.getsize(p),open(p,'rb').read().decode())", sent }) read.ArgumentList.Add(a);
-                var pythonRead = Output(read, [], data);
-                Check(pythonRead.Contains("True 12 sent-content"), "sandboxed Python reads a sent file: " + pythonRead);
-                access.Release("py");
-
                 // The sample module end to end, when the repository is here (CI and development).
                 var sample = Path.Combine("docs", "plugins", "folder-drop");
-                if (File.Exists(Path.Combine(sample, "bridge.py")))
+                if (File.Exists(Path.Combine(sample, "folder-drop.exe")))
                 {
                     var module = Path.Combine(root, "module");
                     Directory.CreateDirectory(module);
@@ -258,8 +233,8 @@ static class ModuleSandboxSelfTest
                     var save = Path.Combine(root, "save");
                     var payload = Path.Combine(module, "payload.txt");
                     File.WriteAllText(payload, "hello from nekodrop");
-                    var run = new ProcessStartInfo(python) { WorkingDirectory = module };
-                    foreach (var a in new[] { "-I", "-X", "utf8", "-u", Path.Combine(module, "bridge.py"), "--address", "192.168.1.2", "--name", "PC",
+                    var run = new ProcessStartInfo(Path.Combine(module, "folder-drop.exe")) { WorkingDirectory = module };
+                    foreach (var a in new[] { "--address", "192.168.1.2", "--name", "PC",
                                               "--folder", save, "--prefix", "24", "--data", data })
                         run.ArgumentList.Add(a);
                     var events = new List<string>();
@@ -280,13 +255,12 @@ static class ModuleSandboxSelfTest
                     lock (events)
                     {
                         Check(events.Any(e => e.Contains("\"peer\"") && e.Contains("outbox")), "sample: a device appears");
-                        Check(events.Any(e => e.Contains("\"sent\"")), "sample: the send completes");
+                        Check(events.Any(e => e.Contains("\"sent\"")), "sample: the send completes; it said: " + string.Join(" ", events));
                     }
                     Check(File.Exists(Path.Combine(data, "outbox", "payload.txt")), "sample: the file lands in its data folder");
                     Console.WriteLine("module sandbox self-test: the sample module ran in its sandbox");
                 }
             }
-            else Console.WriteLine("module sandbox self-test: Python not in a folder AppContainers may read here, Python part skipped");
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         { Check(false, "sandbox: " + e.Message); }
@@ -309,18 +283,5 @@ static class ModuleSandboxSelfTest
         if (!worker.WaitForExit(15000)) worker.Kill();
         Thread.Sleep(200);
         lock (text) return text.ToString();
-    }
-
-    /// <summary>True when ALL APPLICATION PACKAGES may read <paramref name="folder"/> (Setup grants it on the install folder).</summary>
-    static bool Readable(string folder)
-    {
-        var all = new SecurityIdentifier("S-1-15-2-1");
-        try
-        {
-            return new DirectoryInfo(folder).GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier))
-                .Cast<FileSystemAccessRule>().Any(r => r.IdentityReference.Equals(all) && r.AccessControlType == AccessControlType.Allow &&
-                                                         r.FileSystemRights.HasFlag(FileSystemRights.ReadAndExecute));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 }

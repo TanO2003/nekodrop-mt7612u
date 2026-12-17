@@ -93,4 +93,8 @@ ekodrop\service.json` 设置 `"Ax201SofChannel149Test20MHz": false`，再启动�
 Since v2.6.6 this is **on automatically** when this variant is recognized; nothing needs to be set. It selects 20 MHz **only when the radio is already on channel 149**. To compare with 80 MHz, stop the service, set `"Ax201SofChannel149Test20MHz": false` in `%ProgramData%
 ekodrop\service.json`, and restart the service; remove the setting and restart to go back to automatic.
 
+之后的版本在信道 44 上同样自动使用 20 MHz：上面的对照里，44 / 80 MHz 也会停发（#478）。同一射频的 `8086:7A70`（`SUBSYS_00748086`）在不同机型上表现不一致：从 v3.1.4 起，未显式设置时 `8086:7A70` 先以 80 MHz 启动（保留部分机型的 80 MHz 兼容性与速率），仅当实际检测到 5 GHz 发送停滞时自动切换并保存为 20 MHz（仍可用 `Ax201SofChannel149Test20MHz` 强制覆盖）。
+
+Later versions use 20 MHz on channel 44 too, where the comparison above also stalled at 80 MHz (#478). Behavior on `8086:7A70` (`SUBSYS_00748086`) varies across laptops: starting with v3.1.4, when unset, `8086:7A70` starts at 80 MHz to preserve compatibility on machines that require it, and automatically switches to (and remembers) 20 MHz only if a 5 GHz TX stall occurs (`Ax201SofChannel149Test20MHz` still overrides both).
+
 做带宽对照时，先关闭高吞吐模式，并保持国家码、信道和联网模式不变。在日志中核对 `listening on channel 149 at 20 MHz` 或默认的 `80 MHz`；每轮至少观察 30 秒，只比较同一轮内 `rx:`、`tx:` 和 `peers` 的变化。不要给普通账户授予锁页权限。

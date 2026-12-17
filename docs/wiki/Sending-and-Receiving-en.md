@@ -21,7 +21,7 @@ The tray icon follows what's happening: an amber exclamation mark when someone i
 
 **Auto-accept**: Settings → Network has three levels: **Off** (ask every time), **Contacts** (your own devices and people in your contacts are accepted without asking; needs an Apple ID identity) and **Everyone** (accept from every device).
 
-**Photo format**: under "Photo & video format" in Settings, choose **Compatible** (the iPhone converts to JPG / H.264 before sending) or **Original** (HEIC / HEVC). "Auto-create JPG for HEIC / Live Photos" is on by default.
+**Photo format**: under "Photo & video format" in Settings, choose **Compatible** (the iPhone converts to JPG / H.264 before sending) or **Original** (HEIC / HEVC). "Auto-create JPG for HEIC / Live Photos" is on by default. To keep the original creation and modification times of received files, turn on "Preserve original file timestamps" (off by default).
 
 **Received text**: "Auto-copy received text to clipboard" in Settings → Network is off by default. Turn it on to paste received text straight away.
 
@@ -44,7 +44,7 @@ The receiver should have its screen on and unlocked, AirDrop on, and be near the
 
 ### Web links, text and web images
 
-- **Links**: AirDrop, LocalSend and Quick Share devices get a real link; Android Share (MTA) and Huawei devices get a `.txt` file. A link sent together with files also becomes a `.txt`.
+- **Links**: AirDrop, LocalSend and Quick Share devices get a real link; OPPO Share and Huawei devices get a `.txt` file. A link sent together with files also becomes a `.txt`.
 - **Text**: pasted text is sent as a `.txt` file.
 - **Web images**: an image dragged out of a browser is sent as the image, not as a link.
 
@@ -67,6 +67,12 @@ If you like the Mac's AirDrop window, add **Finder-style window**, then turn on 
 ## Good to know when sending
 
 **Cancelling a transfer**: click the device icon once while it's transferring; it turns into a red cross saying "Click again to cancel". Click again to cancel.
+
+**Files of 8 GB and larger (since v3.0.9)**: AirDrop sending and receiving no longer hit the 8 GB single-file limit and switch archive formats automatically when needed. Sending 8 GB or larger files between two nekodrop PCs requires v3.0.9 or later on both sides ([#476](https://github.com/zheznanohana/nekodrop/issues/476)).
+
+**This PC's display name (since v3.1.1)**: unless you type a custom name yourself, nekodrop follows your current Windows computer name automatically. Saving an empty name in Settings restores automatic tracking ([#479](https://github.com/zheznanohana/nekodrop/issues/479)).
+
+**Fewer duplicate notifications (since v3.1.4 / v3.1.6)**: while the main panel, send window, Finder-style window or floating drop window is already visible on screen, transfer start, completion and failure stay in the window instead of popping duplicate Windows notifications ([#481](https://github.com/zheznanohana/nekodrop/issues/481)).
 
 **What can't be sent**: folders can't be sent directly (zip them first), and two files with the same name can't be sent together. Any other regular file can be sent; there's no extension blacklist. See [File types](https://github.com/zheznanohana/nekodrop/blob/main/docs/FILE-TYPES.md).
 

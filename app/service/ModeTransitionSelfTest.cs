@@ -8,6 +8,15 @@ static class ModeTransitionSelfTest
         var failures = new List<string>();
         void Check(bool ok, string why) { if (!ok) failures.Add("mode transition: " + why); }
 
+        Check(!Supervisor.WakeCanStart(retry: false, retryHold: false, stopping: false, recovering: true, backoff: false),
+              "radio failure: a passive wake does not restart an active watchdog recovery");
+        Check(!Supervisor.WakeCanStart(retry: true, retryHold: true, stopping: true, recovering: false, backoff: false),
+              "radio failure: even Retry waits for a normal driver hand-back to finish");
+        Check(Supervisor.WakeCanStart(retry: true, retryHold: true, stopping: false, recovering: false, backoff: true),
+              "radio failure: an explicit Retry can start the radio after hand-back");
+        Check(Supervisor.WakeCanStart(retry: false, retryHold: false, stopping: false, recovering: false, backoff: false),
+              "radio failure: healthy idle wake is unchanged");
+
         // #286: TX status stopped (760606 submitted, 760411 done) and nothing moved for a minute.
         var stall = new TxStallDetector();
         var t0 = new DateTime(2026, 12, 5, 18, 56, 40, DateTimeKind.Utc);
@@ -27,6 +36,25 @@ static class ModeTransitionSelfTest
         var failing = new TxStallDetector();
         Check(!failing.Observe(200, 100, 10, t0) && !failing.Observe(200, 100, 15, t0.AddSeconds(20)),
               "tx stall: failed TX completions still arriving are not a firmware stall");
+        Check(Supervisor.TxStallChannel(149, 6, 0, again: false) == 149, "tx stall: the first one restarts on the same channel");
+        Check(Supervisor.TxStallChannel(149, 6, 0, again: true) == 6, "#286: a second stall on 149 goes to channel 6");
+        Check(Supervisor.TxStallChannel(149, 6, 149, again: true) == 0, "tx stall: a channel the user chose is kept");
+        Check(Supervisor.TxStallChannel(6, 6, 0, again: true) == 0 && Supervisor.TxStallChannel(149, 149, 0, again: true) == 0,
+              "tx stall: nowhere better to go, so the radio is left alone");
+
+        Check(RxDeafDetector.Frames("rx: 0 frames, 0 awdl, 0 addressed to us, 0 our own echoes; tx: 3972 acked, 0 failed", "rx: ") == 0 &&
+              RxDeafDetector.Frames("scan: 176 frames (170 mgmt, 0 ctrl, 6 data), 12 beacons or probe responses", "scan: ") == 176 &&
+              RxDeafDetector.Frames("scan: yielded to AirDrop traffic", "scan: ") is null, "#403: frame counts in the radio's lines");
+        var deaf = new RxDeafDetector();
+        deaf.Scanned(0);
+        Check(!deaf.Observe(0, 44, t0) && !deaf.Observe(0, 44, t0.AddSeconds(50)), "rx deaf: not before 60 s");
+        Check(deaf.Observe(0, 44, t0.AddSeconds(60)) && deaf.Deaf, "#403: no frame in 60 s and in a whole scan");
+        Check(!deaf.Observe(0, 44, t0.AddSeconds(70)) && deaf.Deaf, "rx deaf: said once");
+        Check(deaf.Observe(3, 44, t0.AddSeconds(80)) && !deaf.Deaf, "rx deaf: cleared by the first frame");
+        deaf.Reset();
+        Check(!deaf.Observe(0, 44, t0) && !deaf.Observe(0, 44, t0.AddMinutes(5)), "rx deaf: a quiet 5 GHz channel without a scan is not enough");
+        deaf.Reset();
+        Check(!deaf.Observe(0, 6, t0) && deaf.Observe(0, 6, t0.AddSeconds(60)), "rx deaf: silence on channel 6 is enough (on demand never scans)");
 
         Check(Supervisor.OffBus("the radio exited during bring-up: the card stopped answering on PCIe (every register reads 0xffffffff)"),
               "#338: a card off the PCIe bus is recognized in the start failure");
@@ -223,6 +251,27 @@ static class ModeTransitionSelfTest
         Check(Supervisor.NormalizeRadioLine("[+031.062s] radio: client gone") == "client gone" &&
               Supervisor.NormalizeRadioLine("[+031.077s] radio: client connected (shm=0)") == "client connected (shm=0)",
               "the existing MT7925 radio pipe messages work without a new executable");
+        Check(Supervisor.ParseClientAttachment("client connected (shm=1)") == true &&
+              Supervisor.ParseClientAttachment("client connected") == true &&
+              Supervisor.ParseClientAttachment("awdld client connected") == true &&
+              Supervisor.ParseClientAttachment("client gone") == false &&
+              Supervisor.ParseClientAttachment("awdld client disconnected") == false &&
+              Supervisor.ParseClientAttachment("ready on channel 149") is null,
+              "client attachment parser handles Intel, MediaTek and Realtek log formats");
+        Check(Supervisor.ParseAwdlCount("rx: 120 frames, 15 AWDL action frames, 4 addressed to us") == 15 &&
+              Supervisor.ParseAwdlCount("rx: 88 frames, 9 awdl, 2 addressed to us (0% repeats); tx: 10 sent") == 9 &&
+              Supervisor.ParseAwdlCount("rx: 42 frames, 7 awdl, 0 addressed to us, 0 our own echoes") == 7 &&
+              Supervisor.ParseAwdlCount("rx: 50 frames (1 self, 12 AWDL action, 3 data, 1 addressed to us)") == 12 &&
+              Supervisor.ParseAwdlCount("rx: 5 frames, 0 addressed to us") is null,
+              "AWDL RX telemetry parser handles both uppercase AWDL and MediaTek lowercase awdl,");
+        Check(StationTap.IsKnownName("nekodrop") && StationTap.IsKnownName("NEKODROP-TAP") &&
+              StationTap.IsKnownName("nekodrop-tap-backup") && !StationTap.IsKnownName("Ethernet"),
+              "StationTap recognizes all station adapter aliases");
+        Check(CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_7920", "mt7922") is { Capabilities.SupportsConcurrentWifi: true } &&
+              CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_7961", "mt7922") is { Capabilities.SupportsConcurrentWifi: false } &&
+              CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_0608", "mt7922") is { Capabilities.SupportsConcurrentWifi: false } &&
+              CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_7922", "mt7922") is { Capabilities.SupportsConcurrentWifi: true },
+              "manual mt7922 selection preserves OnDemand safety guard on MT7921 chips");
         Check(StationTap.RoutableIpv4(System.Net.IPAddress.Parse("192.168.10.5")) &&
               !new[] { "169.254.1.9", "0.0.0.0", "127.0.0.1", "fe80::8" }
                   .Select(System.Net.IPAddress.Parse).Any(StationTap.RoutableIpv4),

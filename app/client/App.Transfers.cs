@@ -85,8 +85,8 @@ public sealed partial class App
             {
                 var title = Str("title", 64);
                 if (title.Length == 0) { engine.Reply(seq, false, "title is missing"); return; }
-                Shell.PluginToast(who, title, Str("text", 256));
-                engine.Reply(seq, true);
+                var error = Shell.PluginToast(who, title, Str("text", 256));
+                engine.Reply(seq, error is null, error is null ? null : "not shown: " + error);
                 return;
             }
             case "open_url":
@@ -125,6 +125,14 @@ public sealed partial class App
             case "show_dialog":
                 ShowModuleDialog(engine, ModuleDialog.Parse(args), seq);
                 return;
+            case "set_bar":
+                SetPluginBar(engine, ModuleBar.Parse(args));
+                engine.Reply(seq, true);
+                return;
+            case "set_menu":
+                SetPluginMenu(engine, ModuleMenu.Parse(args));
+                engine.Reply(seq, true);
+                return;
             default:
                 engine.Reply(seq, false, "unknown call");
                 return;
@@ -132,6 +140,57 @@ public sealed partial class App
     }
 
     readonly Dictionary<PluginBridgeEngine, ModuleDialogWindow> _moduleDialogs = [];
+    readonly Dictionary<PluginBridgeEngine, ModuleBar> _pluginBars = [];
+    readonly Dictionary<PluginBridgeEngine, ModuleMenu> _pluginMenus = [];
+
+    /// <summary>Raised on the UI thread when any plugin updates or clears its interactive bar or menus.</summary>
+    public event Action? PluginUiChanged;
+
+    public IReadOnlyList<(PluginBridgeEngine Plugin, ModuleBar Bar)> PluginBars =>
+        _pluginBars
+            .Where(kv => kv.Value.Visible && kv.Key.Allows(PluginPermissions.UiBar))
+            .OrderBy(kv => kv.Key.Manifest.Id, StringComparer.Ordinal)
+            .Select(kv => (kv.Key, kv.Value))
+            .ToList();
+
+    public IReadOnlyList<(PluginBridgeEngine Plugin, IReadOnlyList<ModuleMenuItem> Items)> PluginTrayMenus =>
+        _pluginMenus
+            .Where(kv => kv.Value.Tray.Count > 0 && kv.Key.Allows(PluginPermissions.UiMenu))
+            .OrderBy(kv => kv.Key.Manifest.Id, StringComparer.Ordinal)
+            .Select(kv => (kv.Key, kv.Value.Tray))
+            .ToList();
+
+    public IReadOnlyList<ModuleMenuItem> PluginPeerMenu(PluginBridgeEngine plugin) =>
+        plugin.Allows(PluginPermissions.UiMenu) && _pluginMenus.TryGetValue(plugin, out var menu)
+            ? menu.Peer : [];
+
+    void SetPluginBar(PluginBridgeEngine engine, ModuleBar bar)
+    {
+        if (bar.Visible) _pluginBars[engine] = bar;
+        else _pluginBars.Remove(engine);
+        PluginUiChanged?.Invoke();
+    }
+
+    void SetPluginMenu(PluginBridgeEngine engine, ModuleMenu menu)
+    {
+        if (menu.Tray.Count > 0 || menu.Peer.Count > 0) _pluginMenus[engine] = menu;
+        else _pluginMenus.Remove(engine);
+        PluginUiChanged?.Invoke();
+    }
+
+    internal void ClearPluginUi(PluginBridgeEngine engine)
+    {
+        bool changed = _pluginBars.Remove(engine) | _pluginMenus.Remove(engine);
+        if (changed) PluginUiChanged?.Invoke();
+    }
+
+    public void SendPluginUiAction(PluginBridgeEngine engine, string source, string id, string? peer = null)
+    {
+        if (Protocols.Get(engine.Protocol) is RustProtocol remote)
+            remote.SendUiAction(source, id, peer);
+        else
+            engine.SendUiAction(source, id, peer);
+    }
 
     /// <summary>Not modal: nekodrop and other modules go on while it waits. The engine allows one a module.</summary>
     void ShowModuleDialog(PluginBridgeEngine engine, ModuleDialog dialog, long seq)
@@ -157,6 +216,12 @@ public sealed partial class App
         if (_moduleDialogs.Remove(engine, out var window)) window.Close();
     }
 
+    void SaveHistory()
+    {
+        if (_desktop is not null) _desktop.SaveHistory(Model.History);
+        else TransferHistory.Save(Model.History);
+    }
+
     public void AddHistory(TransferRecord record) => AddHistoryBatch([record]);
 
     void AddHistoryBatch(IEnumerable<TransferRecord> records)
@@ -164,19 +229,19 @@ public sealed partial class App
         foreach (var record in records.Reverse()) Model.History.Insert(0, record);
         while (Model.History.Count > TransferHistory.MaxEntries)
             Model.History.RemoveAt(Model.History.Count - 1);
-        TransferHistory.Save(Model.History);
+        SaveHistory();
     }
 
     public void RemoveHistory(TransferRecord record)
     {
         if (Model.History.Remove(record))
-            TransferHistory.Save(Model.History);
+            SaveHistory();
     }
 
     public void ClearHistory()
     {
         Model.History.Clear();
-        TransferHistory.Save(Model.History);
+        SaveHistory();
     }
 
     public void Answer(string id, bool accept)
@@ -218,6 +283,9 @@ public sealed partial class App
         else if (d.Stale && !d.Busy) d.Status = L.T("dev.staleWaiting");
     }
 
+    readonly HashSet<string> _preparingAirDropSends = new(StringComparer.Ordinal);
+    readonly HashSet<string> _cancelledBeforeSend = new(StringComparer.Ordinal);
+
     /// <summary>Cancels the active send or receive on a device across AirDrop, MTA, and LocalSend.</summary>
     public void CancelTransfer(Device d)
     {
@@ -230,6 +298,12 @@ public sealed partial class App
         foreach (var (sendId, info) in _sendInfo)
         {
             if (info.DeviceId != d.Id) continue;
+            if (_preparingAirDropSends.Contains(sendId))
+            {
+                _cancelledBeforeSend.Add(sendId);
+                OnEngine(new() { ["event"] = "send", ["id"] = sendId, ["state"] = "cancelled" });
+                break;
+            }
             if (!Protocols.CancelSend(d.Id, sendId)) Engine.Cancel(sendId);
             break;
         }
@@ -279,6 +353,8 @@ public sealed partial class App
 
     void SendFilesToDevice(Device d, List<string> files, (string FromName, List<string> TempPaths)? relayMeta = null)
     {
+        // Capture before thumbnail generation or a new browse can replace this row.
+        var airDropPeer = d.AirDropTargetId ?? d.Id;
         var allUrls = files.Count > 0 && files.All(SendRules.IsSendableUrl);
         var sendNativeUrls = allUrls && (IsAirDropPeer(d.Id) || Protocols.SendsUrls(d.Id));
         List<string> payload = files;
@@ -303,10 +379,32 @@ public sealed partial class App
         if (Protocols.Send(id, d.Id, payload, sendNativeUrls)) { }
         else if (sendNativeUrls)
         {
-            if (!Engine.SendUrls(id, d.Id, payload))
+            if (!Engine.SendUrls(id, airDropPeer, payload))
                 OnEngine(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "AirDrop engine unavailable" });
         }
-        else if (!Engine.SendFiles(id, d.Id, payload))
+        else if (payload.Any(MediaHelper.IsImage))
+        {
+            _ = SendAirDropFilesWithIconAsync(id, airDropPeer, payload);
+        }
+        else if (!Engine.SendFiles(id, airDropPeer, payload))
+            OnEngine(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "AirDrop engine unavailable" });
+    }
+
+    async Task SendAirDropFilesWithIconAsync(string id, string peerId, List<string> payload)
+    {
+        _preparingAirDropSends.Add(id);
+        byte[]? icon = null;
+        try
+        {
+            icon = await Task.Run(() => MediaHelper.TryBuildAirDropFileIcon(payload));
+        }
+        finally
+        {
+            _preparingAirDropSends.Remove(id);
+        }
+        if (_cancelledBeforeSend.Remove(id) || !_sendInfo.ContainsKey(id))
+            return;
+        if (!Engine.SendFiles(id, peerId, payload, icon))
             OnEngine(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "AirDrop engine unavailable" });
     }
 
@@ -316,7 +414,7 @@ public sealed partial class App
         return files.Count <= 1 ? first : L.F("send.summary", first, files.Count, files.Count - 1);
     }
 
-    void RecordOutgoing(IReadOnlyList<string> files, string peer, string status, string detail)
+    internal void RecordOutgoing(IReadOnlyList<string> files, string peer, string status, string detail)
     {
         if (files.Count > 0 && files.All(SendRules.IsSendableUrl))
             AddHistoryBatch(TransferHistory.SentLinks(files, peer, status, detail));
@@ -345,19 +443,47 @@ public sealed partial class App
     }
 
     async Task HandleStoredAsync(string id, string from, string folder, List<string> names,
-                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo)
+                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo,
+                                 Dictionary<string, FileTimestampSet>? wireTimes = null)
     {
         var convertHeic = Settings.AutoConvertHeic;
         var autoCopyText = Settings.AutoCopyReceivedText;
+        // Relay reads the original names after this batch has been recorded.
+        var sortLanguage = Settings.SortFolderLanguage == "auto" ? L.Code : Settings.SortFolderLanguage;
+        var sortFiles = Settings.SortReceivedFiles && relayTo is null;
+        var preserveTimestamps = Settings.PreserveTimestamps;
         var built = await Task.Run(() =>
         {
             var records = new List<TransferRecord>();
+            var reserved = sortFiles ? ReceiveFileClassifier.SpecialFolders() : null;
             var convertedHeic = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string? hero = null;
             foreach (var name in names)
             {
                 var rawPath = Path.Combine(folder, name);
                 DownloadMarker.MarkPath(rawPath, folder);
+                if (preserveTimestamps && MediaHelper.IsInsideFolder(rawPath, folder) &&
+                    !rawPath.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+                {
+                    FileTimestampSet wt = default;
+                    wireTimes?.TryGetValue(name, out wt);
+                    FileTimestamps.ApplyReceived(rawPath, wt);
+                }
+            }
+            if (preserveTimestamps)
+            {
+                foreach (var (stillName, movName) in livePairs)
+                {
+                    var stillPath = Path.Combine(folder, stillName);
+                    var movPath = Path.Combine(folder, movName);
+                    if (!MediaHelper.IsInsideFolder(stillPath, folder) || !MediaHelper.IsInsideFolder(movPath, folder) ||
+                        !File.Exists(stillPath) || !File.Exists(movPath)) continue;
+                    var stillMod = File.GetLastWriteTimeUtc(stillPath);
+                    var movMod = File.GetLastWriteTimeUtc(movPath);
+                    if (Math.Abs((DateTime.UtcNow - movMod).TotalMinutes) < 2.0 &&
+                        (movMod - stillMod) > TimeSpan.FromMinutes(3))
+                        FileTimestamps.CopyFromFile(stillPath, movPath);
+                }
             }
             foreach (var name in names)
             {
@@ -372,11 +498,12 @@ public sealed partial class App
                 {
                     if (MediaHelper.TryConvertHeicToJpg(full, out var jpgPath, out var convErr))
                     {
+                        DownloadMarker.MarkPath(jpgPath, folder);
+                        if (preserveTimestamps) FileTimestamps.CopyFromFile(full, jpgPath);
                         EngineLog($"heic: converted {name} -> {Path.GetFileName(jpgPath)}");
                         paths.Add(jpgPath);
                         convertedHeic[full] = jpgPath;
                         displayName = Path.GetFileName(jpgPath);
-                        hero ??= jpgPath;
                     }
                     else if (!string.IsNullOrEmpty(convErr))
                     {
@@ -386,7 +513,13 @@ public sealed partial class App
 
                 paths.Add(full);
                 if (isLive && movName is not null) paths.Add(Path.Combine(folder, movName));
-                if (hero is null && string.IsNullOrEmpty(url) && MediaHelper.IsToastPreviewable(full)) hero = full;
+                if (sortFiles && string.IsNullOrEmpty(url))
+                {
+                    ReceiveFileClassifier.Organize(folder, full, paths, isLive, reserved, sortLanguage);
+                    displayName = Path.GetFileName(paths[0]);
+                }
+                if (hero is null && string.IsNullOrEmpty(url) && MediaHelper.IsToastPreviewable(paths[0]))
+                    hero = paths[0];
 
                 records.Add(new TransferRecord
                 {
@@ -442,7 +575,8 @@ public sealed partial class App
             if (_sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
             if (built.records.Count == 0)
             {
-                Shell.DoneToast(id, L.F("done.received", from), L.F("done.savedTo", folder), folder);
+                if (!HasForegroundTransferWindow)
+                    Shell.DoneToast(id, L.F("done.received", from), L.F("done.savedTo", folder), folder);
                 return;
             }
             var first = built.records[0];
@@ -450,9 +584,12 @@ public sealed partial class App
             {
                 var linkBody = linkTitle ?? first.Url;
                 var sub = linkTitle is not null ? TransferHistory.ShortUrlLabel(first.Url) : null;
-                Shell.ReceivedToast(id, L.F("done.receivedLink", from), linkBody, folder, first.Id, hero, isLink: true, subtitle: sub);
+                if (!HasForegroundTransferWindow)
+                    Shell.ReceivedToast(id, L.F("done.receivedLink", from), linkBody, folder, first.Id, hero, isLink: true, subtitle: sub);
                 return;
             }
+            if (sortFiles && built.records.Count == 1 && first.Paths.Count > 0)
+                folder = Path.GetDirectoryName(first.Paths[0]) ?? folder;
             var body = built.records.Count == 1
                 ? (first.SizeText.Length > 0 ? $"{first.Name} · {first.SizeText}" : first.Name)
                 : L.F("send.summary", first.Name, built.records.Count, built.records.Count - 1);
@@ -460,9 +597,10 @@ public sealed partial class App
             {
                 _recentBatches[id] = built.records.SelectMany(r => r.Paths).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if (_recentBatches.Count > 24) _recentBatches.Remove(_recentBatches.Keys.First());
-                Shell.ReceivedToast(id, L.F("done.received", from), body, folder, first.Id, hero, batchId: id);
+                if (!HasForegroundTransferWindow)
+                    Shell.ReceivedToast(id, L.F("done.received", from), body, folder, first.Id, hero, batchId: id);
             }
-            else
+            else if (!HasForegroundTransferWindow)
             {
                 Shell.ReceivedToast(id, L.F("done.received", from), body, folder, first.Id, hero);
             }
@@ -495,14 +633,16 @@ public sealed partial class App
             if (target is null)
             {
                 EngineLog($"relay: {to.Label} not found for {from}; kept files in {folder}");
-                Shell.DoneToast(id, L.F("relay.noTargetTitle", to.Name), L.F("mta.relay.noTargetBody", from), folder);
+                if (!HasForegroundTransferWindow)
+                    Shell.DoneToast(id, L.F("relay.noTargetTitle", to.Name), L.F("mta.relay.noTargetBody", from), folder);
                 return;
             }
             if (SendRules.Check(relayFiles) is { } problem)
             {
                 EngineLog($"relay: {problem.Body}; kept files in {folder}");
-                Shell.DoneToast(id, L.F("mta.relay.failedTitle", from, target.Name),
-                    L.F("mta.relay.keptLocal", problem.Title), folder);
+                if (!HasForegroundTransferWindow)
+                    Shell.DoneToast(id, L.F("mta.relay.failedTitle", from, target.Name),
+                        L.F("mta.relay.keptLocal", problem.Title), folder);
                 if (_sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
                 return;
             }

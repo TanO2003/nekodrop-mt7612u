@@ -10,12 +10,19 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 
 ### 1. 模块是什么
 
-- 一个文件夹，根目录有 `plugin.json`（清单）和一个入口程序（Python 脚本或 `.exe`）。
+- 一个文件夹，根目录有 `plugin.json`（清单）和一个入口程序（`.exe`）。
 - 打包后是一个 `.nekoplugin` 文件（其实就是 zip）。
 - nekodrop 启动它，用**一行一个 JSON** 的方式和它说话（stdin 发命令、stdout 收事件）。
 - 它能做什么，由清单里的 `permissions` 决定，nekodrop 会强制执行：没声明的事件会被丢掉，没声明的调用会被拒绝。
 
 ### 2. 从示例开始
+
+在仓库根目录编译 Rust 示例（不提供脚本解释器）：
+
+```powershell
+cargo build --locked --manifest-path rust/Cargo.toml -p nekodrop-transfer --example folder-drop
+Copy-Item rust/target/debug/examples/folder-drop.exe docs/plugins/folder-drop/ -Force
+```
 
 复制 [`docs/plugins/folder-drop`](plugins/folder-drop) 到一个新文件夹。这个示例不需要网络：
 
@@ -37,7 +44,7 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
   "kind": "transport",
   "category": "protocol",
   "minNekodrop": "2.7.4",
-  "entry": { "type": "python", "script": "bridge.py" },
+  "entry": { "type": "exe", "program": "folder-drop.exe" },
   "permissions": ["lan", "send-files", "receive-files", "notify"],
   "firewall": ["tcp:49152-49160"],
   "settings": [
@@ -48,7 +55,7 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 }
 ```
 
-- `"api": 2` 必须写，商店只收 api 2。
+- `"api": 2` 或 `"api": 3` 必须写，商店只收 api 2 / 3（`api 3` 需 `"minNekodrop": "3.0.0"` 及以上，额外支持 `"kind": "integration"`、`capabilities` 与 `service-state` / `send-urls` / `network-events`）。
 - `category` 是 `protocol` 的模块会出现在「设置 → 互传与中继」里，和 Quick Share、LocalSend 放在一起，带开关和它自己的设置；其他分类的设置显示在「设置 → 插件」里它的条目下面。
 - 只申请你真正需要的权限，用户安装前会看到每一项：
 
@@ -66,6 +73,10 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 | `local-apps` | 通过 `127.0.0.1` 连接这台电脑上的其他程序 |
 | `clipboard-read` | 读取剪贴板里的文字（`read_clipboard`） |
 | `dialog` | 弹出窗口：显示文字、最多三个按钮、一个输入框（`show_dialog`） |
+| `ui-bar` | 在主面板顶部显示状态与快捷操作条（`set_bar`，需 `api: 3`） |
+| `ui-menu` | 在托盘菜单（最多 3 项）和自身设备右键菜单（最多 4 项）中添加入口（`set_menu`，需 `api: 3`） |
+
+点击操作条按钮或菜单项时，nekodrop 会往 stdin 发 `{"do": "ui_action", "source": "bar"|"tray"|"peer", "id": "…"}`（设备菜单还带 `"peer"`），模块随即执行动作或弹 `show_dialog`。详见 [PLUGINS.md](PLUGINS.md#interactive-bar-and-menus)。
 
 `bluetooth`、`wifi`、`local-apps`、`clipboard-read` 需要 nekodrop 2.8.0，`dialog` 需要 2.8.6，清单里的 `minNekodrop` 要写到对应版本。除了收发文件、`lan` 和 `local-apps`，其余权限用户装完后都可以在「设置 → 插件」里逐项关掉，所以调用被拒绝时（`permission: …`）模块要能继续工作。
 
@@ -77,7 +88,7 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 
 用户点了按钮才会收到回复：`{"do": "reply", "seq": 7, "ok": true, "button": 1, "text": "482913"}`，`button` 从 0 数起。用户直接关掉窗口时是 `"ok": false, "error": "closed"`，之后 30 秒内不能再弹。同一时间只能开一个。全部规则见 [PLUGINS.md](PLUGINS.md#dialogs)。
 
-**蓝牙**：沙盒里不能直接用蓝牙，由 nekodrop 代为执行，Python 模块不用装任何蓝牙库。例如扫描、连接一台设备、读一个特征值（每行一个 JSON，写到 stdout）：
+**蓝牙**：沙盒里不能直接用蓝牙，由 nekodrop 代为执行，模块不用装任何蓝牙库。例如扫描、连接一台设备、读一个特征值（每行一个 JSON，写到 stdout）：
 
 ```json
 {"call": "ble_scan", "seq": 1, "on": true}
@@ -99,8 +110,7 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 {"do": "config", "values": {"port": 49152}}
 ```
 
-用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。设置按模块分文件保存在 `%LocalAppData%
-ekodrop\module-settings\` 下；`secret` 类型显示为密码框，用 Windows 当前用户加密（DPAPI）保存，模块在 `config` 里拿到的是明文。
+用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。设置按模块分文件保存在 `%LocalAppData%\nekodrop\module-settings\` 下；`secret` 类型显示为密码框，用 Windows 当前用户加密（DPAPI）保存，模块在 `config` 里拿到的是明文。
 
 ### 5. 和 nekodrop 通信
 
@@ -111,6 +121,11 @@ nekodrop 发给模块（stdin）：`config`、`look`、`send`、`answer`、`canc
 
 - 事件：`peer` / `peer_gone` / `send`（要 `send-files`），`asked` / `incoming` / `stored` / `lost`（要 `receive-files`）；
 - 调用：`{"call": "notify", "seq": 1, "title": "…", "text": "…"}`，nekodrop 回 `{"do": "reply", "seq": 1, "ok": true}`。
+
+两个容易弄错的地方：
+
+- **后台也要能被发现**：模块一直在后台运行，关掉所有窗口也一样。`look` 只表示要不要搜索**别的设备**（关掉面板约 90 秒后变成 `false`）。让**这台电脑**被发现的部分（mDNS、UDP 广播、`ble_advertise`、监听端口）在模块启动时就打开，不要跟着 `look` 开关，否则只有开着主界面才能被搜到。
+- **接收文件的弹窗**：发 `asked` 事件，nekodrop 就会弹出带「接受 / 拒绝」的通知，结果从 `answer` 传回。`notify` 和 `show_dialog` 弹的不是它。第三方模块没有「总是接受」，因为发送方的名字可以冒充。
 
 日志写到 stderr，会进 nekodrop 的日志（engine.log），前面带模块 id。每个字段的含义见 [PLUGINS.md](PLUGINS.md#the-bridge-protocol)。
 
@@ -123,7 +138,7 @@ nekodrop 发给模块（stdin）：`config`、`look`、`send`、`answer`、`canc
    ```
 
 2. 安装：双击生成的 `.nekoplugin`，或「设置 → 商店 → 从文件安装…」。本地安装**不需要审核**，格式正确就能装，会标「未审核」。
-3. 看日志：`%LocalAppData%\nekodrop\engine.log`，搜你的模块 id。被拒绝的调用会在 `reply` 里带原因（例如 `permission: notify`）。
+3. 看日志：`%LocalAppData%\nekodrop\engine.log`，搜你的模块 id。被拒绝的调用会在 `reply` 里带原因（例如 `permission: notify`）。通知弹不出来时搜 `notification:`，后面写着原因；`notify` 的 `reply` 也会带 `not shown: …`。
 4. 改了代码就重新打包、再装一次（会覆盖旧版本）。
 
 ### 7. 上架到商店
@@ -160,31 +175,42 @@ nekodrop's core is AirDrop. Everything else is a **module**: nekodrop's own (Qui
 
 ### 1. What a module is
 
-- A folder with `plugin.json` (the manifest) and an entry program (a Python script or an `.exe`) at its root.
+- A folder with `plugin.json` (the manifest) and an entry program (an `.exe`) at its root.
 - Packed, it is a `.nekoplugin` file (a zip).
 - nekodrop starts it and talks to it in **JSON lines** (commands on stdin, events on stdout).
 - What it may do is set by `permissions` in the manifest, and nekodrop enforces them: undeclared events are dropped, undeclared calls refused.
 
 ### 2. Start from the sample
 
+Build the Rust example from the repository root:
+
+```powershell
+cargo build --locked --manifest-path rust/Cargo.toml -p nekodrop-transfer --example folder-drop
+Copy-Item rust/target/debug/examples/folder-drop.exe docs/plugins/folder-drop/ -Force
+```
+
 Copy [`docs/plugins/folder-drop`](plugins/folder-drop). It needs no network: sending copies files into an outbox folder, files put into an inbox folder arrive as requests, and it shows a settings section (a switch and a folder) and the `notify` call. Change `id` (for example `com.yourname.myshare`; `org.nekodrop.` is reserved), `name`, `description` and `publisher`.
 
 ### 3. The manifest
 
-See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` is required for the store. A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user), `internet` (without it, the local network at most).
+See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` or `"api": 3` is required for the store (`api 3` needs `"minNekodrop": "3.0.0"` or later and adds `"kind": "integration"`, `capabilities`, and `service-state` / `send-urls` / `network-events`). A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user), `internet` (without it, the local network at most).
 
-**More permissions (nekodrop 2.8.0):** `bluetooth` (BLE scans and advertisements, GATT client and server, RFCOMM, all through nekodrop, so a Python module needs no Bluetooth library; [calls](PLUGINS.md#bluetooth)), `wifi`, `local-apps` (programs on this PC over `127.0.0.1`) and `clipboard-read`. Set `"minNekodrop": "2.8.0"`. From 2.8.6, `dialog` shows a window with your text, up to three buttons and a text box ([`show_dialog`](PLUGINS.md#dialogs)). Users can turn most permissions off later, so handle a refused call. Details: [PLUGINS.md](PLUGINS.md#permissions).
+**More permissions (nekodrop 2.8.0):** `bluetooth` (BLE scans and advertisements, GATT client and server, RFCOMM, all through nekodrop, so a module needs no Bluetooth library; [calls](PLUGINS.md#bluetooth)), `wifi`, `local-apps` (programs on this PC over `127.0.0.1`) and `clipboard-read`. Set `"minNekodrop": "2.8.0"`. From 2.8.6, `dialog` shows a window with your text, up to three buttons and a text box ([`show_dialog`](PLUGINS.md#dialogs)). Users can turn most permissions off later, so handle a refused call. Details: [PLUGINS.md](PLUGINS.md#permissions).
 
 **Sandbox:** every third-party module runs in a Windows AppContainer. It may write only its `--data` folder, the save folder (with `receive-files`) and folders the user picked in its `folder` settings; the network follows its permissions (file transfer or `lan`: local network; `internet`: the internet). Keep your files in `--data`. Details: [PLUGINS.md](PLUGINS.md#the-sandbox).
 
 ### 4. Settings
 
-Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`, `secret`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Values are kept in one file per module under `%LocalAppData%
-ekodrop\module-settings\`; a `secret` shows as a password box and is stored encrypted for the Windows user (DPAPI), and the module gets it in plain text in `config`.
+Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`, `secret`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Values are kept in one file per module under `%LocalAppData%\nekodrop\module-settings\`; a `secret` shows as a password box and is stored encrypted for the Windows user (DPAPI), and the module gets it in plain text in `config`.
 
 ### 5. Talking to nekodrop
 
 Arguments: `--address`, `--name`, `--folder`, `--prefix`, `--data`. Commands: `config`, `look`, `send`, `answer`, `cancel`, `reply`, `quit`. Events: `peer`, `peer_gone`, `send` (need `send-files`); `asked`, `incoming`, `stored`, `lost` (need `receive-files`). Calls: `{"call": "notify", "seq": 1, "title": "…", "text": "…"}`, answered with `{"do": "reply", "seq": 1, "ok": true}`. Logs on stderr go to nekodrop's engine.log. Details: [PLUGINS.md](PLUGINS.md#the-bridge-protocol).
+
+Two things that are easy to get wrong:
+
+- **Stay discoverable in the background**: the module keeps running with every window closed. `look` is only about finding *other* devices. Start your mDNS, broadcasts, `ble_advertise` and listening port when the module starts, and do not switch them with `look`.
+- **The receive notification**: emit `asked` and nekodrop shows Accept / Decline; the choice comes back as `answer`. `notify` and `show_dialog` are something else. Modules get no "Always accept", because a sender's name can be faked.
 
 ### 6. Debugging on your PC
 

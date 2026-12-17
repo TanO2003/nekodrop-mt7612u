@@ -14,7 +14,7 @@
 - [@YiHoooong](https://github.com/YiHoooong)：MediaTek MT7922/MT7921 用户态无线电驱动（`mtkradio`，[#40](../../../pull/40)），修复 MT7922 切道超时与 RX 过滤恢复并加入 HE80 2SS LWTBL（[#65](../../../pull/65)），并分享 `owly` 的 HE80 + MTU 1500 高吞吐实测经验。
 - [@Yanlyn](https://github.com/Yanlyn)：补充 Windows + AX201 连接 eduroam PEAP 校园网文档（[#58](../../../pull/58)），以及社区 MT7927 驱动适配研究（[#57](../../../issues/57)）。
 - [@lincoo2019](https://github.com/lincoo2019)：Intel AX203（Arrow Lake，`8086:7740`）真机适配、双向 AirDrop 与并发传输支持（[#83](../../../pull/83)、[#95](../../../pull/95)）。
-- [@Futaoj](https://github.com/Futaoj)：一系列稳定性与性能修复：MediaTek 同时连 Wi-Fi 时并发发送的 Block Ack 与 QoS 单播拆分（[#139](../../../pull/139)）、MT7902 在 4 GiB 以下扫描 DMA 内存（[#138](../../../pull/138)）、服务生命周期竞态（[#114](../../../pull/114)）、radio DMA 关闭顺序（[#113](../../../pull/113)）、静默安装后的启动顺序（[#112](../../../pull/112)）、AWDL A-MSDU 接收边界检查（[#111](../../../pull/111)）、mDNS QU 单播跳数（[#110](../../../pull/110)）、MediaTek ROM 补丁区（[#106](../../../pull/106)）、上传完成提速到 40 ms（[#105](../../../pull/105)）、slicing-by-8 CRC-32（[#104](../../../pull/104)）、MT7925 开关 AirDrop 保持 Wi-Fi 在线（[#163](../../../pull/163)）、可选一键 Clash TUN 出站网卡联动（[#196](../../../pull/196)），以及安卓互传与华为分享的多处修复（[#200](../../../pull/200)、[#201](../../../pull/201)、[#219](../../../pull/219)、[#228](../../../pull/228)）。
+- [@Futaoj](https://github.com/Futaoj)：一系列稳定性与性能修复：MediaTek 同时连 Wi-Fi 时并发发送的 Block Ack 与 QoS 单播拆分（[#139](../../../pull/139)）、MT7902 在 4 GiB 以下扫描 DMA 内存（[#138](../../../pull/138)）、服务生命周期竞态（[#114](../../../pull/114)）、radio DMA 关闭顺序（[#113](../../../pull/113)）、静默安装后的启动顺序（[#112](../../../pull/112)）、AWDL A-MSDU 接收边界检查（[#111](../../../pull/111)）、mDNS QU 单播跳数（[#110](../../../pull/110)）、MediaTek ROM 补丁区（[#106](../../../pull/106)）、上传完成提速到 40 ms（[#105](../../../pull/105)）、slicing-by-8 CRC-32（[#104](../../../pull/104)）、MT7925 开关 AirDrop 保持 Wi-Fi 在线（[#163](../../../pull/163)）、可选一键 Clash TUN 出站网卡联动（[#196](../../../pull/196)），以及安卓互传与华为分享的多处修复（[#200](../../../pull/200)、[#201](../../../pull/201)、[#219](../../../pull/219)、[#228](../../../pull/228)）。另外完成了 Rust 重构的主体工作（[#460](../../../pull/460)、[#464](../../../pull/464)、[#465](../../../pull/465)、[#466](../../../pull/466)、[#470](../../../pull/470)、[#471](../../../pull/471)），并把多个引擎合并为一个程序、让固件按需下载（[#501](../../../pull/501)）。
 - [@Benson5650](https://github.com/Benson5650)：MediaTek MT7925 支持，纯用户态 5 GHz AirDrop 与同时连 Wi-Fi（[#123](../../../pull/123)、[#149](../../../pull/149)、[#210](../../../pull/210)）；降低空闲 CPU 占用（[#181](../../../pull/181)）；Quick Share 多网卡局域网与 BLE/RFCOMM 支持（[#226](../../../pull/226)），以及 AirDrop / LocalSend / Quick Share 原生网页链接发送（[#254](../../../pull/254)）。
 - [@FaithAluten](https://github.com/FaithAluten)：修复托盘溢出菜单在鼠标悬停时意外关闭（[#124](../../../pull/124)）。
 - [@CaoLiang114](https://github.com/CaoLiang114)：修复受限 `TEMP` 目录下的 BLE 信标运行（[#140](../../../pull/140)）、AWDL IPv6 接口初始化 1168 错误（[#164](../../../pull/164)），以及 MT7925 RX 丢弃标志与描述符归还（[#211](../../../pull/211)）。
@@ -25,9 +25,27 @@
 - [@ZyphrZero](https://github.com/ZyphrZero)：Intel AX201 少见 SoF/HR2 变体（`8086:7AF0` + `SUBSYS_00748086`）定向适配与详尽实机测试记录（[#230](../../../pull/230)，[docs/AX201-SOF.md](AX201-SOF.md)）；拖拽发送悬浮窗与默认发送设备（[#260](../../../pull/260)）、漫画主题统一样式（[#261](../../../pull/261)）、安装器 WOW64 修复（[#262](../../../pull/262)）、资源管理器右键菜单去重（[#264](../../../pull/264)）。
 - [@dddd-zdf](https://github.com/dddd-zdf)：Realtek RTL8922AE（`10EC:8922`，Wi-Fi 7）用户态无线电驱动（`rtw89radio`，[#233](../../../pull/233)）与 Block Ack 双向提速至 22–33 MB/s（[#256](../../../pull/256)），以及托盘退出时自动归还 Windows Wi-Fi（[#237](../../../pull/237)）。
 - [@xiaoyueRX](https://github.com/xiaoyueRX)：Realtek RTL8852BE（`10EC:B852` / `B85B`）实验性按需支持与真机固件/DMA 验证（[#242](../../../pull/242)）。
+- [@mitang-tal](https://github.com/mitang-tal)：Realtek RTL8822CE（`10EC:C822`）实验性按需支持与真机测试日志（[#462](../../../pull/462)）。
+- [@Kaleidoscope-C](https://github.com/Kaleidoscope-C)：Intel Wi-Fi 7 BE211（`8086:E440`，Panther Lake）支持，并在 MLD 路径上实现 A-MPDU 发送，与 iPhone 16 Pro 实测持续 18 MB/s 以上（[#477](../../../pull/477)）。
+- [@Valtarean](https://github.com/Valtarean)：联发科 MT7920（`14C3:7920`）按需接管支持，与 iPhone 16 Pro 双向实测（[#490](../../../pull/490)）。
+- [@projecthorizon993](https://github.com/projecthorizon993)：联发科 MT7920 的 5 GHz 同时上网和发送提速（[#505](../../../pull/505)），以及 MT7922 `0B48:7922` 型号的识别（[#532](../../../pull/532)）。
+- [@luna-kaze](https://github.com/luna-kaze)：让固件协商 TX Block Ack，加快 AX210 同时上网时的上传（[#510](../../../pull/510)）。
+- [@charleszhang309](https://github.com/charleszhang309)：更安全的 HEIC 转换，限制链接预览图的下载大小（[#512](../../../pull/512)、[#514](../../../pull/514)），中继完整转发文本附件（[#513](../../../pull/513)）。
 - [@GUOLTAI](https://github.com/GUOLTAI)：Apple ID 登录 -22410 的完整排查，找出旧版 iTunes 残留的陈旧 ADI 才是根因（[#244](../../../issues/244)），并第一时间提醒大家不要执行恶意评论里的命令。
 - [@leod86](https://github.com/leod86)：Meteor Lake 平台 Intel AX211（`8086:7E40`，Ma + GF）实验性支持与真机双向验证（[#246](../../../pull/246)）。
 - [@jebhi](https://github.com/jebhi)：收到的 AirDrop 纯文本与 Apple 备忘录自动写入剪贴板（[#248](../../../pull/248)）。
+- [@imReker](https://github.com/imReker)：Realtek RTL8832CU（USB，`2357:0150`，C8852C die）按需接管支持——WinUSB 取卡/交还、USB 数据发送流水线化与聚合 auto 速率，与 iPhone 真机双向 AirDrop 验证（[#391](../../../pull/391)）；之后的稳定性改进让它升为 Gold（[#531](../../../pull/531)）。
+- [@RayrenSX](https://github.com/RayrenSX)：AirDrop 发送与重试始终核对选中的接收端，不会误发给同名设备（[#507](../../../pull/507)）。
+- [@konik-yt](https://github.com/konik-yt)：Intel BE200 聚合发送，实测发给 iPhone 从约 4 MB/s 提升到 32 MB/s（[#528](../../../pull/528)）。
+- [@mihomoQ](https://github.com/mihomoQ)：Intel 无线电的接收重排与热路径优化、DHCP 与断线重连修复、托盘加固，以及保留文件时间选项（[#328](../../../pull/328)、[#333](../../../pull/333)、[#355](../../../pull/355)、[#378](../../../pull/378)、[#379](../../../pull/379)、[#380](../../../pull/380)、[#381](../../../pull/381)、[#392](../../../pull/392)）。
+- [@eitelkeit0708](https://github.com/eitelkeit0708)：AirDrop 与 AWDL 的发现、预览图和原始照片兼容修复，以及 MediaTek 多设备与接收停滞恢复（[#434](../../../pull/434)、[#435](../../../pull/435)、[#436](../../../pull/436)、[#440](../../../pull/440)、[#444](../../../pull/444)、[#445](../../../pull/445)、[#446](../../../pull/446)）。
+- [@cute-aaa](https://github.com/cute-aaa)：小米互传支持，以及双向收发的稳定性修复和真机验证（[#297](../../../pull/297)、[#372](../../../pull/372)、[#402](../../../pull/402)）。
+- [@Anira-Dev](https://github.com/Anira-Dev)：Intel BE200 同时连 Wi-Fi 支持与跨信道提速（[#438](../../../pull/438)、[#439](../../../pull/439)）。
+- [@zero1025](https://github.com/zero1025)：Panther Lake 平台 Intel AX211 / BE211（`8086:E440`，GF）支持（[#428](../../../pull/428)）。
+- [@Windyskr](https://github.com/Windyskr)：Realtek RTL8852BE 双向 AirDrop（[#350](../../../pull/350)）。
+- [@Shigz007](https://github.com/Shigz007)：按文件类型自动归类收到的文件（[#498](../../../pull/498)）。
+- [@puppywang](https://github.com/puppywang)：托盘显示接收状态和进度（[#285](../../../pull/285)）。
+- [@yiming564](https://github.com/yiming564)：修复「下载」文件夹改过位置时的默认接收目录（[#356](../../../pull/356)）。
 - 同时感谢所有提交完整诊断日志、帮助定位 AX211、AX411/AX1690i、BE200、RTL8852CE、MT7922 及 Apple ID 登录问题的热心测试者（[#30](../../../issues/30)、[#37](../../../issues/37)、[#42](../../../issues/42)、[#53](../../../issues/53)、[#54](../../../issues/54)、[#61](../../../issues/61)、[#62](../../../issues/62)、[#66](../../../issues/66) 等）。
 
 ### 翻译

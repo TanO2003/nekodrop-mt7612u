@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -7,23 +8,164 @@ namespace NekoDrop.Service;
 
 public sealed partial class Supervisor
 {
+    const uint DeviceNotifyCallback = 2;
+    const uint PbtApmResumeAutomatic = 0x0012;
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate uint DeviceNotifyCallbackRoutine(IntPtr context, uint type, IntPtr setting);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct DeviceNotifySubscribeParameters
+    {
+        public IntPtr Callback;
+        public IntPtr Context;
+    }
+
+    [DllImport("powrprof.dll")]
+    static extern uint PowerRegisterSuspendResumeNotification(
+        uint flags,
+        [In] ref DeviceNotifySubscribeParameters recipient,
+        out IntPtr registrationHandle);
+
+    [DllImport("powrprof.dll")]
+    static extern uint PowerUnregisterSuspendResumeNotification(IntPtr registrationHandle);
+
+    readonly object _powerLock = new();
+    readonly SemaphoreSlim _wakeSignal = new(0, 1);
+    DeviceNotifyCallbackRoutine? _powerCallback;
+    IntPtr _powerNotifyHandle;
+    long _powerResumeTicks;
+
+    void RegisterPowerNotification()
+    {
+        lock (_powerLock)
+        {
+            if (_cts.IsCancellationRequested || _powerNotifyHandle != IntPtr.Zero) return;
+            var callback = new DeviceNotifyCallbackRoutine(OnPowerEvent);
+            _powerCallback = callback;
+            var parameters = new DeviceNotifySubscribeParameters
+            {
+                Callback = Marshal.GetFunctionPointerForDelegate(callback),
+                Context = IntPtr.Zero,
+            };
+            try
+            {
+                var rc = PowerRegisterSuspendResumeNotification(DeviceNotifyCallback, ref parameters, out var handle);
+                if (rc != 0)
+                {
+                    _powerCallback = null;
+                    Say($"power: could not register suspend/resume notification (error {rc}); using watchdog fallback");
+                    return;
+                }
+                _powerNotifyHandle = handle;
+            }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+            {
+                _powerCallback = null;
+                Say($"power: could not register suspend/resume notification ({e.Message}); using watchdog fallback");
+            }
+        }
+    }
+
+    void UnregisterPowerNotification()
+    {
+        lock (_powerLock)
+        {
+            var handle = _powerNotifyHandle;
+            _powerNotifyHandle = IntPtr.Zero;
+            if (handle != IntPtr.Zero)
+            {
+                try { PowerUnregisterSuspendResumeNotification(handle); }
+                catch (Exception e) { Say("power: could not unregister suspend/resume notification: " + e.Message); }
+            }
+            _powerCallback = null;
+        }
+    }
+
+    uint OnPowerEvent(IntPtr context, uint type, IntPtr setting)
+    {
+        if (type == PbtApmResumeAutomatic)
+        {
+            Volatile.Write(ref _powerResumeTicks, DateTime.UtcNow.Ticks);
+            if (_wakeSignal.CurrentCount == 0)
+            {
+                try { _wakeSignal.Release(); }
+                catch (SemaphoreFullException) { }
+            }
+        }
+        return 0;
+    }
 
     async Task Watchdog(CancellationToken ct)
     {
+        try { await WatchdogLoop(ct); }
+        finally { UnregisterPowerNotification(); }
+    }
+
+    async Task WatchdogLoop(CancellationToken ct)
+    {
         var lastRound = DateTime.UtcNow;
+        var lastWakeHandledAt = DateTime.MinValue;
+        bool wakePending = false;
+        var wakeSince = DateTime.MinValue;
+        int wakeGen = -1;
         while (!ct.IsCancellationRequested)
         {
-            await Task.Delay(2000, ct).ContinueWith(_ => { });
-            // A 2 s wait that took far longer: Windows slept. The card lost its
-            // firmware state while the radio process kept its view of the link,
-            // so Wi-Fi and AirDrop stayed dead after waking: start the radio again.
-            var slept = DateTime.UtcNow - lastRound > TimeSpan.FromSeconds(30);
-            lastRound = DateTime.UtcNow;
+            try { await _wakeSignal.WaitAsync(2000, ct); }
+            catch (OperationCanceledException) { break; }
+            // A 2 s wait that took far longer (fallback) or an OS resume notification:
+            // Windows slept. Keep wakePending sticky only while _launchGate is busy,
+            // and drop it if a fresh post-wake launch has already started so a radio
+            // in Starting after resume is never restarted a second time.
+            var roundNow = DateTime.UtcNow;
+            var powerResumeTicks = Interlocked.Exchange(ref _powerResumeTicks, 0);
+            DateTime? wakeMark = null;
+            if (powerResumeTicks != 0)
+            {
+                var resumeAt = new DateTime(powerResumeTicks, DateTimeKind.Utc);
+                if (resumeAt - lastWakeHandledAt > TimeSpan.FromSeconds(5)) wakeMark = resumeAt;
+            }
+            if (wakeMark is null && roundNow - lastRound > TimeSpan.FromSeconds(30) &&
+                roundNow - lastWakeHandledAt > TimeSpan.FromSeconds(5))
+                wakeMark = lastRound;
+            if (wakeMark is DateTime wakeBoundary)
+            {
+                DateTime startedAt;
+                int gen;
+                RadioState state;
+                bool wanted, cardOffBus;
+                lock (_lock)
+                {
+                    startedAt = _startedAt;
+                    gen = _launchGen;
+                    state = State;
+                    wanted = _wanted;
+                    cardOffBus = _cfg.CardOffBus;
+                }
+                // Discard wake notifications while off/idle (except #338 off-bus recovery check).
+                if (((wanted && state != RadioState.Off) || (!wanted && cardOffBus)) && startedAt <= wakeBoundary)
+                {
+                    wakePending = true;
+                    wakeSince = wakeBoundary;
+                    wakeGen = gen;
+                }
+            }
+            lastRound = roundNow;
+            if (wakePending)
+            {
+                lock (_lock)
+                    if ((!_wanted && !_cfg.CardOffBus) ||
+                        (_wanted && State == RadioState.Off) ||
+                        _launchGen != wakeGen ||
+                        (_startedAt != DateTime.MaxValue && _startedAt > wakeSince))
+                        wakePending = false;
+            }
             if (!_wanted)
             {
                 // Sleep or a fast-startup shutdown may have cut the card's power and revived it.
-                if (slept && _cfg.CardOffBus)
+                if (wakePending && _cfg.CardOffBus)
                     Stop("Windows woke from sleep; checking the card again", giveBack: true, background: true);
+                wakePending = false;
                 RecheckReturnedWifi(WlanBackup.NativeInterfacePresent);
                 continue;
             }
@@ -33,8 +175,9 @@ public sealed partial class Supervisor
                 // The launch gate owner is reconciling awdld; a missing endpoint is expected.
                 if (_stationModeEpoch == _wifiEpoch) continue;
                 retained = _stationRetained && _cfg.Mode == NetMode.Off;
-                if (retained && (slept || !LiveStation()))
+                if (retained && (wakePending || !LiveStation()))
                 {
+                    wakePending = false;
                     Stop("retained station is no longer available", giveBack: true, background: true);
                     continue;
                 }
@@ -48,12 +191,15 @@ public sealed partial class Supervisor
                 }
                 continue;
             }
-            if (slept && State is RadioState.On or RadioState.Error && _launchGate.CurrentCount > 0)
+            if (wakePending && State is RadioState.On or RadioState.Error or RadioState.Starting && _launchGate.CurrentCount > 0)
             {
+                wakePending = false;
                 Say("Windows woke from sleep; restarting the radio");
                 _restarts = 0;
                 lock (_lock) { _probeFails = 0; _rejoinAsked = false; }
+                lastWakeHandledAt = DateTime.UtcNow;
                 Relaunch(_channel == 0 ? _cfg.StartChannel : _channel);
+                lastRound = DateTime.UtcNow;
                 continue;
             }
             // Snapshots: Relaunch swaps the processes on another thread (Codex review #11).
@@ -228,6 +374,7 @@ public sealed partial class Supervisor
 
     /* ----------------------------------------------------------- gateway probe */
 
+    StationDns? _stationDns;
     DateTime _probeAt = DateTime.MinValue, _connectedAt = DateTime.MaxValue, _scanStartedAt = DateTime.MinValue;
     System.Net.IPAddress? _probeGateway;
     DateTime _rejoinAt = DateTime.MinValue;
@@ -317,6 +464,7 @@ public sealed partial class Supervisor
             _gatewayAnswered = false;
             _probeFails = 0;
         }
+        (_stationDns ??= new StationDns(Say)).Check(adapter!, source, _connectedAt);
         var answered = false;
         for (int i = 0; i < 3 && !answered; i++)
             answered = await Task.Run(() => Icmp.Ping(source, gateway, 1000));
@@ -340,7 +488,7 @@ public sealed partial class Supervisor
                         _known.ConfirmConnection(station.Ssid, manual, DateTime.UtcNow);
                         if (manual) _pendingManualSuccess = null;
                         _stationRecorded = true;
-                        _failedAccessPoints.Remove((station.Ssid, station.Bssid.ToUpperInvariant()));
+                        _failedAccessPoints.Remove((station.Ssid, station.Bssid.ToUpperInvariant(), station.Channel));
                     }
             return;
         }

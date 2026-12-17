@@ -52,13 +52,13 @@ nekodrop 自己驱动网卡，在同一张卡上开两个“虚拟接口”：�
 
 ### 为什么有的网卡只能连 5 GHz
 
-MediaTek 的 MT7902、MT7925 / RZ717、MT7922 / RZ616 在同时模式下**只能连路由器的 5 GHz**（详见 [支持的网卡](Supported-Cards)）。如果你家 Wi-Fi 只有 2.4 GHz，同时模式就连不上，nekodrop 会自动改用按需并提示原因（[#162](https://github.com/zheznanohana/nekodrop/issues/162)）。打开路由器的 5 GHz 或直接用按需就行。Intel 网卡没有这个限制。
+MediaTek 的 MT7902、MT7925 / RZ717、MT7922 / RZ616、MT7920 在同时模式下**只能连路由器的 5 GHz**（详见 [支持的网卡](Supported-Cards)）。如果你家 Wi-Fi 只有 2.4 GHz，同时模式就连不上，nekodrop 会自动改用按需并提示原因（[#162](https://github.com/zheznanohana/nekodrop/issues/162)）。打开路由器的 5 GHz 或直接用按需就行。Intel 网卡没有这个限制。
 
 ### 哪些网卡没有同时模式
 
-BE200、MT7921 / RZ608、MT7927 / RZ738，以及所有 Realtek 网卡（RTL8852CE、RTL8852BE、RTL8922AE）只能按需。你选了同时模式，nekodrop 也会按需运行，并显示「当前按需运行」，这不是故障。
+BE200、MT7921 / RZ608、MT7927 / RZ738，以及所有 Realtek 网卡（RTL8852CE、RTL8852BE、RTL8822CE、RTL8922AE）只能按需。你选了同时模式，nekodrop 也会按需运行，并显示「当前按需运行」，这不是故障。
 
-BE201 可以用同时模式，但还是实验性：iPhone 发来的大文件可能停住，收大文件时建议切到按需。
+BE201 和 Panther Lake 的 BE211（`8086:E440`）可以用同时模式，但还是实验性；BE201 在同时模式下收 iPhone 发来的大文件可能停住，收大文件时建议切到按需。
 
 ## 按需模式
 
@@ -68,7 +68,7 @@ BE201 可以用同时模式，但还是实验性：iPhone 发来的大文件可�
 - 你打开 nekodrop 主窗口，或展开拖拽悬浮窗；
 - 附近有 iPhone 打开了 AirDrop 分享面板——电脑通过**蓝牙**听到它的广播，就去接管网卡，让 iPhone 能看到你。
 
-借用期间 **Windows 会断网**，任务栏 Wi-Fi 图标也会暂时消失。传完之后空闲一段时间，网卡自动还给 Windows，Windows 会自己重新连上 Wi-Fi。静态 IPv4 设置会保留；企业 / 校园网（802.1X）的账号密码从 v2.7.12 起也会保留，更新后第一次可能还要输入一次（[#334](https://github.com/zheznanohana/nekodrop/issues/334)）。从托盘退出 nekodrop 时，网卡同样会还给 Windows。
+借用期间 **Windows 会断网**，任务栏 Wi-Fi 图标也会暂时消失。传完之后空闲一段时间，网卡自动还给 Windows，Windows 会连回接管前正在使用的那个 Wi-Fi（[#473](https://github.com/zheznanohana/nekodrop/issues/473)）。静态 IPv4 设置会保留；企业 / 校园网（802.1X）的账号密码从 v2.7.12 起也会保留，更新后第一次可能还要输入一次（[#334](https://github.com/zheznanohana/nekodrop/issues/334)）。从托盘退出 nekodrop 时，网卡同样会还给 Windows。
 
 **可以调的两个设置**（设置 → 网络与接收）：
 

@@ -7,6 +7,7 @@
         PreviewDragOver="Window_PreviewDragOver" PreviewDragLeave="Window_PreviewDragLeave" PreviewDrop="Window_PreviewDrop"
         Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}" FontSize="13">
   <Window.Resources>
+    <BooleanToVisibilityConverter x:Key="SortVisibility"/>
     <!-- A setting: title and an optional line below on the left, its control on the right -->
     <Style x:Key="Row" TargetType="DockPanel">
       <Setter Property="LastChildFill" Value="True"/>
@@ -88,6 +89,18 @@
                 <TextBlock Text="{local:T set.folder}" Style="{StaticResource T13S}"/>
                 <TextBlock x:Name="FolderText" FontSize="12" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
               </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource CardPad}">
+            <DockPanel>
+              <CheckBox x:Name="SortReceivedFilesBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Margin="12,0,0,0"/>
+              <TextBlock Text="{local:T set.sortReceivedFiles}" Style="{StaticResource T13S}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource CardPad}" Visibility="{Binding IsChecked, ElementName=SortReceivedFilesBox, Converter={StaticResource SortVisibility}}">
+            <DockPanel>
+              <ComboBox x:Name="SortLanguageBox" DockPanel.Dock="Right" Style="{DynamicResource WinCombo}" MinWidth="130" VerticalAlignment="Center" Margin="12,0,0,0"/>
+              <TextBlock Text="{local:T set.sortFolderLanguage}" Style="{StaticResource T13S}" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
           </Border>
           <Border Style="{StaticResource CardPad}">
@@ -333,6 +346,14 @@
                   <TextBlock Text="{local:T set.autoCopyTextHint}" Style="{StaticResource Sub12}" Margin="0,2,0,0"/>
                 </StackPanel>
               </DockPanel>
+              <Border Style="{DynamicResource Rule}" Margin="0,12"/>
+              <DockPanel>
+                <CheckBox x:Name="PreserveTimestampsBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Margin="12,0,0,0"/>
+                <StackPanel>
+                  <TextBlock Text="{local:T set.preserveTimestamps}" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"/>
+                  <TextBlock Text="{local:T set.preserveTimestampsHint}" Style="{StaticResource Sub12}" Margin="0,2,0,0"/>
+                </StackPanel>
+              </DockPanel>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource CardPad}">
@@ -434,7 +455,7 @@
           </Border>
         </StackPanel>
 
-        <!-- Android Share (Mutual Transmission Alliance) and Cross-Ecosystem Relay -->
+        <!-- OPPO Share (MTA v2), the other share protocols and relay rules -->
         <StackPanel x:Name="PageMta" Visibility="Collapsed">
           <Border Style="{StaticResource CardPad}">
             <DockPanel>
@@ -452,6 +473,24 @@
               </StackPanel>
             </DockPanel>
           </Border>
+          <StackPanel x:Name="MtaBody">
+            <Border Style="{StaticResource CardPad}">
+              <StackPanel>
+                <TextBlock Text="{local:T mta.diagTitle}" Style="{StaticResource T13S}"/>
+                <TextBlock Text="{local:T mta.diagHint}" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="MtaDiagButton" Style="{DynamicResource WinButton}" Content="{local:T mta.diagButton}" Click="MtaDiag_Click" Padding="12,6"/>
+                  <TextBlock x:Name="MtaDiagStatus" Style="{StaticResource Sub12}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource CardPad}">
+              <StackPanel>
+                <TextBlock Text="{local:T mta.howTitle}" Style="{StaticResource T13S}"/>
+                <TextBlock Text="{local:T mta.howBody}" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
           <Border Style="{StaticResource CardPad}">
             <DockPanel>
               <CheckBox x:Name="LocalSendOnBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Margin="12,0,0,0"
@@ -580,24 +619,6 @@
               </StackPanel>
             </StackPanel>
           </Border>
-          <StackPanel x:Name="MtaBody">
-            <Border Style="{StaticResource CardPad}">
-              <StackPanel>
-                <TextBlock Text="{local:T mta.diagTitle}" Style="{StaticResource T13S}"/>
-                <TextBlock Text="{local:T mta.diagHint}" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,4,0,10"/>
-                <StackPanel Orientation="Horizontal">
-                  <Button x:Name="MtaDiagButton" Style="{DynamicResource WinButton}" Content="{local:T mta.diagButton}" Click="MtaDiag_Click" Padding="12,6"/>
-                  <TextBlock x:Name="MtaDiagStatus" Style="{StaticResource Sub12}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
-              </StackPanel>
-            </Border>
-            <Border Style="{StaticResource CardPad}">
-              <StackPanel>
-                <TextBlock Text="{local:T mta.howTitle}" Style="{StaticResource T13S}"/>
-                <TextBlock Text="{local:T mta.howBody}" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-              </StackPanel>
-            </Border>
-          </StackPanel>
           <!-- Third-party protocol modules and their settings (SettingsWindow.Store.cs) -->
           <StackPanel x:Name="PluginProtocolCards"/>
         </StackPanel>

@@ -9,11 +9,11 @@
 | **Stable** (marked Latest on GitHub) | A version that's been proven for a while and locked in. See the [latest stable release](https://github.com/zheznanohana/nekodrop/releases/latest) for the current one | People who just want it to work |
 | **Preview** (marked Pre-release on GitHub) | Built and released as fixes land: newest fixes and features, and possibly new problems | People waiting on a specific bug fix; people who want to help test |
 
-Many fixes appear in a preview first. If a developer says in an issue that a version fixes it and that version is still a preview, you need the preview channel to get it. The same goes for "since v2.7.x" in this wiki: anything newer than the current stable release needs a preview.
+Many fixes appear in a preview first. If a developer says in an issue that a version fixes it and that version is still a preview, you need the preview channel to get it. The same goes for "since v3.1.x" in this wiki: anything newer than the current stable release needs a preview.
 
 What changed in each version is in the [changelog](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md); each heading says Stable / 稳定版 or Preview / 预览版.
 
-The GitHub Releases page keeps only the latest few previews plus the stable release; older versions remain available as Git tags.
+The GitHub Releases page keeps the latest 5 non-stable releases (previews and alphas/betas) and every stable release from v2.8.0 on (except withdrawn ones); older versions remain available as Git tags.
 
 ## Choosing
 
@@ -29,7 +29,7 @@ In **Settings → About & updates**:
 ## How automatic updates work
 
 - About a minute after nekodrop starts it checks GitHub for a new version, then every 6 hours. It uses the Windows system proxy; if `api.github.com` is unreachable or rate-limited, it falls back to GitHub's web pages.
-- A new version shows a notification such as "Update available: v2.7.x" or "Preview available: v2.7.x".
+- A new version shows a notification such as "Update available: v3.1.x" or "Preview available: v3.1.x".
 - Click **Update**: the installer downloads (showing its speed) → it's checked against the SHA-256 GitHub publishes → the installer runs (Windows asks for administrator rights).
 - **It never installs without you knowing.** Click **Later** and nothing is installed.
 - AirDrop restarts for a moment during the update; you don't need to uninstall the old version first.
@@ -42,4 +42,4 @@ In **Settings → About & updates**:
 
 ## Installer signing
 
-Release installers are signed by [SignPath Foundation](https://signpath.org), with a test certificate until the real one arrives. Until then Windows SmartScreen may still warn; click **More info → Run anyway**. All binaries are built from the open-source repository.
+Release installers are signed by [SignPath Foundation](https://signpath.org), with a test certificate until the real one arrives. Until then Windows SmartScreen may still warn; click **More info → Run anyway**. All binaries are built from the open-source repository. See the [code signing policy](https://github.com/zheznanohana/nekodrop/blob/main/docs/CODE-SIGNING.md).

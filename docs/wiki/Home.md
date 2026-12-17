@@ -4,7 +4,7 @@
 
 nekodrop 是一个开源的 Windows 软件：**用笔记本（或台式机）自带的无线网卡，在 Windows 上直接和 iPhone、iPad、Mac 互传 AirDrop**。对方手机不用装任何 App，电脑也不用插 USB 网卡、不用关安全启动、不用装虚拟机。
 
-另外它还能和安卓手机互传（安卓互传联盟、小米互传、Google Quick Share、华为分享，都是实验性），以及和装了 LocalSend 的设备互传。
+另外它还能和安卓手机互传（OPPO 互传、小米互传、Google Quick Share、华为分享，都是实验性），以及和装了 LocalSend 的设备互传。
 
 这个百科用尽量白话的方式解释：nekodrop 能做什么、怎么装、为什么会出现「Windows 的 Wi-Fi 图标没了」之类的现象，以及出问题时怎么办。
 
@@ -21,7 +21,7 @@ nekodrop 是一个开源的 Windows 软件：**用笔记本（或台式机）自
 | 了解它到底是怎么工作的 | [工作原理](How-It-Works) |
 | 让开了「仅限联系人」的 iPhone 也能看到电脑 | [Apple ID 与仅限联系人](Apple-ID-Contacts-Only) |
 | 和安卓手机或 LocalSend 互传 | [安卓互传与 LocalSend](Android-and-LocalSend) |
-| 加装安卓互传、悬浮窗、主题等可选功能 | [插件、商店与主题](Plugins-Store-and-Themes) |
+| 加装 OPPO 互传、悬浮窗、主题等可选功能 | [插件、商店与主题](Plugins-Store-and-Themes) |
 | 遇到问题 | [常见问题与排查](FAQ-and-Troubleshooting) |
 | 给开发者提 issue | [反馈问题与诊断报告](Diagnostics-and-Feedback) |
 | 把网卡还给 Windows / 卸载 | [卸载与恢复 Windows Wi-Fi](Uninstall-and-Restore-Wi-Fi) |
@@ -33,7 +33,7 @@ nekodrop 是一个开源的 Windows 软件：**用笔记本（或台式机）自
 - **所以 nekodrop 会临时“接管”你的无线网卡**：把厂商驱动换成一个很小的代理驱动，再由 nekodrop 自己的程序直接驱动网卡，让它既能说 AWDL，又能（在支持的网卡上）继续连你的路由器上网。
 - **接管期间，Windows 自己看不到无线网卡了**。这就是为什么任务栏的 Wi-Fi 图标会消失、热点开不了。这是正常现象，详见 [两种模式](Modes-Concurrent-vs-On-Demand)。
 - **蓝牙必须能用**。iPhone 靠蓝牙信号知道附近有设备在用 AirDrop，电脑也靠蓝牙“叫醒”iPhone。
-- **新安装只带核心功能**：AirDrop 和雷达视图。安卓互传、拖拽悬浮窗、主题等在 **设置 → 插件** 里按需加装，见 [插件、商店与主题](Plugins-Store-and-Themes)。
+- **新安装只带核心功能**：AirDrop 和雷达视图。OPPO 互传、拖拽悬浮窗、主题等在 **设置 → 插件** 里按需加装，见 [插件、商店与主题](Plugins-Store-and-Themes)。
 - **随时可以一键还原**：开始菜单 → **nekodrop - restore Windows Wi-Fi**，网卡立刻交还给 Windows 原厂驱动。
 
 ## 最低要求
@@ -44,6 +44,7 @@ nekodrop 是一个开源的 Windows 软件：**用笔记本（或台式机）自
 
 ## 相关链接
 
+- 官方主页与下载：<https://nekodrop.studiozhe.com/>
 - 代码仓库与下载：<https://github.com/zheznanohana/nekodrop>
 - 最新版下载：<https://github.com/zheznanohana/nekodrop/releases/latest>
 - 更新日志：<https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md>

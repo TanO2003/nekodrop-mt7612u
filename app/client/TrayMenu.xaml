@@ -53,6 +53,8 @@
           <Button Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xE701;" Click="Wifi_Click">
             <TextBlock Text="{local:T wifi.tray}"/>
           </Button>
+          <Border x:Name="PluginMenuRule" Style="{DynamicResource Rule}" Margin="4,5" Visibility="Collapsed"/>
+          <StackPanel x:Name="PluginMenuHost" Visibility="Collapsed"/>
           <Border Style="{DynamicResource Rule}" Margin="4,5"/>
           <Button Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xE713;" Click="Settings_Click">
             <TextBlock Text="{local:T tray.settings}"/>

@@ -2,46 +2,45 @@
 # build\nekodrop-<version>-setup.exe with Inno Setup 6 (or a zip without it).
 #   radio\    nekodrop-radio.exe (Intel) + Intel firmware, nekodrop-radio-rtl.exe (RTL8852CE),
 #             nekodrop-radio-rtw89.exe (RTL8922AE) + Realtek firmware,
-#             nekodrop-radio-mt.exe (MT7902) + nekodrop-radio-mtk.exe (MT7922/MT7921) + MediaTek firmware
+#             nekodrop-radio-mt.exe (MT7902) + nekodrop-radio-mtk.exe (MT7922/MT7921/MT7920) + MediaTek firmware
 #   awdl\     awdld.exe (winawdl's AWDL daemon, OWL) + wintun.dll
-#   airdrop\  winawdl's AirDrop engine (Python, MIT)
-#   python\   the Python embeddable distribution
+#   nekodrop-airdrop.exe, nekodrop-localsend.exe, nekodrop-mta.exe, nekodrop-quickshare.exe,
+#   nekodrop-huaweishare.exe, nekodrop-xiaomi.exe  native Rust protocol workers
 #   driver\   the register-proxy UMDF driver package (signed on the target PC)
-#   nekodrop.exe (client), NekoDropService.exe (service), install/uninstall scripts
-# -Offline skips the downloads (Python embeddable, TAP-Windows) and uses what
+#   nekodrop.exe (client), nekodrop-service-rs.exe (service), install/uninstall scripts
+# -Offline skips the downloads (TAP-Windows) and uses what
 # build\downloads already holds.
-param([switch]$Offline, [string]$PythonVersion = '3.12.8', [string]$TapVersion = '9.24.7-I601',
-      [switch]$UsbOnly, [string]$ReleaseVersion)
+# -ClientBackend wpf is only for Phase 4 rollback. Never publish its output as Rust.
+param([switch]$Offline, [switch]$BundleFirmware, [string]$TapVersion = '9.24.7-I601',
+      [ValidateSet('rust','wpf')][string]$ClientBackend = 'rust')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\toolchain.ps1"
 $repo = Split-Path $PSScriptRoot -Parent
-$stage = "$repo\build\stage"
+$wpf = $ClientBackend -eq 'wpf'
+$stageName = if ($wpf) { 'stage-wpf' } else { 'stage' }
+$stage = Join-Path "$repo\build" $stageName
+if ($wpf -and -not (Test-Path -LiteralPath "$repo\app\client\NekoDrop.csproj" -PathType Leaf)) {
+  throw 'This checkout does not contain the Phase 4 WPF rollback client.'
+}
 $downloads = "$repo\build\downloads"
 $tools = Initialize-Toolchain
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+foreach ($dir in "$repo\build", $stage) {
+  if (Test-Path -LiteralPath $dir) {
+    $entry = Get-Item -Force -LiteralPath $dir
+    if (!$entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $entry.FullName -ne [IO.Path]::GetFullPath($dir)) { throw "Unsafe build directory: $dir" }
+  }
+}
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage, $downloads | Out-Null
 
-if ($UsbOnly) {
-  if ($ReleaseVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'USB builds require a four-part ReleaseVersion' }
-  $usbRoot = "$repo\mt76x2uradio"
-  & "$usbRoot\scripts\build-radio-mt76x2u.ps1"
-  if ($LASTEXITCODE -ne 0) { throw 'USB radio build failed' }
-  New-Item -ItemType Directory -Force "$stage\radio\firmware" | Out-Null
-  Copy-Item "$usbRoot\build\radio_mt76x2u\Release\nekodrop-radio-mt76x2u.exe", "$usbRoot\build\radio_mt76x2u\Release\libusb-1.0.dll" "$stage\radio\"
-  Copy-Item "$usbRoot\firmware\mt7662.bin", "$usbRoot\firmware\mt7662_rom_patch.bin", "$usbRoot\firmware\LICENCE.ralink" "$stage\radio\firmware\"
-  foreach ($fw in @{
-    'mt7662.bin' = 'F7E52492F58088CAE50E51A54CCA68E4ABC5B74F7D0B6B731DBB4C04465A94B6'
-    'mt7662_rom_patch.bin' = '6F0E871268F6E4D99196D90D89BCC09FE493D010366260A2CFCAA5DD66095F8C'
-  }.GetEnumerator()) {
-    if ((Get-FileHash "$stage\radio\firmware\$($fw.Key)").Hash -ne $fw.Value) { throw "Firmware hash mismatch: $($fw.Key)" }
-  }
-  New-Item -ItemType File "$stage\mt7612u-usb-only" | Out-Null
-} else {
 'radio'
 & "$PSScriptRoot\build-radio.ps1" | Out-Null
 New-Item -ItemType Directory -Force "$stage\radio\firmware" | Out-Null
 Copy-Item "$repo\build\iwxradio\winawdl_radio.exe" "$stage\radio\nekodrop-radio.exe"
-Copy-Item "$repo\build\iwxradio\firmware\*" "$stage\radio\firmware\"
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$repo\build\iwxradio\firmware\*" "$stage\radio\firmware\"
+}
 
 'radio (Realtek RTL8852BE/RTL8852CE)'
 & "$PSScriptRoot\build-radio-rtl.ps1"
@@ -53,46 +52,38 @@ Copy-Item $rtlRadio "$stage\radio\nekodrop-radio-rtl.exe"
 & "$PSScriptRoot\build-radio-rtw89.ps1" | Out-Null
 $rtw89Build = "$repo\build\rtw89radio"
 Copy-Item "$rtw89Build\nekodrop-radio-rtw89.exe" "$stage\radio\"
-Copy-Item "$rtw89Build\firmware\rtw8922a_fw*.bin" "$stage\radio\firmware\"
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$rtw89Build\firmware\rtw8922a_fw*.bin" "$stage\radio\firmware\"
+}
 
 'radio (MediaTek MT7902)'
 & "$PSScriptRoot\build-radio-mt.ps1" | Out-Null
 $mtBuild = "$repo\build\mtradio"
 Copy-Item "$mtBuild\nekodrop-radio-mt.exe" "$stage\radio\"
-Copy-Item "$mtBuild\firmware\WIFI_RAM_CODE_MT7902_1.bin", "$mtBuild\firmware\WIFI_MT7902_patch_mcu_1_1_hdr.bin" "$stage\radio\firmware\"
-Copy-Item "$mtBuild\firmware\WIFI_RAM_CODE_MT7925_1_1.bin", "$mtBuild\firmware\WIFI_MT7925_PATCH_MCU_1_1_hdr.bin" "$stage\radio\firmware\"
-Copy-Item "$mtBuild\firmware\WIFI_RAM_CODE_MT6639_2_1.bin", "$mtBuild\firmware\WIFI_MT6639_PATCH_MCU_2_1_hdr.bin" "$stage\radio\firmware\"
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$mtBuild\firmware\WIFI_RAM_CODE_MT7902_1.bin", "$mtBuild\firmware\WIFI_MT7902_patch_mcu_1_1_hdr.bin" "$stage\radio\firmware\"
+}
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$mtBuild\firmware\WIFI_RAM_CODE_MT7925_1_1.bin", "$mtBuild\firmware\WIFI_MT7925_PATCH_MCU_1_1_hdr.bin" "$stage\radio\firmware\"
+}
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$mtBuild\firmware\WIFI_RAM_CODE_MT6639_2_1.bin", "$mtBuild\firmware\WIFI_MT6639_PATCH_MCU_2_1_hdr.bin" "$stage\radio\firmware\"
+}
 
-'radio (MediaTek MT7922/MT7921)'
+'radio (MediaTek MT7922/MT7921/MT7920)'
 & "$PSScriptRoot\build-radio-mtk.ps1" | Out-Null
 $mtkBuild = "$repo\build\mtkradio"
 Copy-Item "$mtkBuild\nekodrop-radio-mtk.exe" "$stage\radio\"
-Copy-Item "$mtkBuild\firmware\WIFI_MT7922_patch_mcu_1_1_hdr.bin", "$mtkBuild\firmware\WIFI_RAM_CODE_MT7922_1.bin",
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$mtkBuild\firmware\WIFI_MT7922_patch_mcu_1_1_hdr.bin", "$mtkBuild\firmware\WIFI_RAM_CODE_MT7922_1.bin",
+          "$mtkBuild\firmware\WIFI_MT7961_patch_mcu_1a_2_hdr.bin", "$mtkBuild\firmware\WIFI_RAM_CODE_MT7961_1a.bin",
           "$mtkBuild\firmware\WIFI_MT7961_patch_mcu_1_2_hdr.bin", "$mtkBuild\firmware\WIFI_RAM_CODE_MT7961_1.bin" "$stage\radio\firmware\"
-
 }
 
 'awdl'
 & "$PSScriptRoot\build-awdl.ps1" -MinGW "$repo\third_party\winlibs\mingw64\bin" | Out-Null
 New-Item -ItemType Directory -Force "$stage\awdl" | Out-Null
 Copy-Item "$repo\third_party\winawdl\build\awdl\awdld.exe", "$repo\third_party\winawdl\deps\wintun\wintun.dll" "$stage\awdl\"
-
-'airdrop engine'
-New-Item -ItemType Directory -Force "$stage\airdrop" | Out-Null
-Copy-Item "$repo\third_party\winawdl\airdrop\*.py", "$repo\third_party\winawdl\airdrop\LICENSE" "$stage\airdrop\"
-# nekodrop's Apple ID identity for the engine (Contacts Only), hooked in by patch-engine.py.
-Copy-Item "$repo\installer\nekodrop_identity.py" "$stage\airdrop\"
-if ($UsbOnly) {
-  & "$usbRoot\scripts\Stage-NativeAirDrop.ps1"
-  Copy-Item "$usbRoot\build\native-airdrop\*.py" "$stage\airdrop\" -Force
-} else {
-  & python -I "$PSScriptRoot\patch-engine.py" "$stage\airdrop"
-}
-if ($LASTEXITCODE -ne 0) { throw 'engine patch failed' }
-# sender.py looks for the Bluetooth beacon script in ..\scripts beside its own folder.
-New-Item -ItemType Directory -Force "$stage\scripts" | Out-Null
-# nekodrop's copy (#22): leaves the install folder and exits with the engine.
-Copy-Item "$repo\installer\airdrop-beacon.ps1" "$stage\scripts\"
 
 'apple id sign-in (Contacts Only)'
 # WirDrop's appleid.exe (64-bit) and appleid-anisette.exe (32-bit, it loads iCloud's
@@ -104,6 +95,10 @@ if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$wd\Cargo
   if ($LASTEXITCODE -ne 0) { throw 'appleid patch failed' }
   Push-Location $wd
   try {
+    cargo test --release --locked -q -p wirdrop-appleid aidc::tests::classifies_certificate_connection_failure
+    if ($LASTEXITCODE -ne 0) { throw 'appleid certificate transport test failed' }
+    cargo test --release --locked -q -p wirdrop-appleid contacts::tests::names_the_mainland_partition
+    if ($LASTEXITCODE -ne 0) { throw 'appleid mainland contacts test failed' }
     cargo build --release --locked -q -p wirdrop-appleid
     if ($LASTEXITCODE -ne 0) { throw 'appleid build failed' }
     cargo build --release --locked -q -p wirdrop-appleid-anisette --target i686-pc-windows-msvc
@@ -113,17 +108,17 @@ if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path "$wd\Cargo
   Copy-Item "$wd\target\release\appleid.exe", "$wd\target\i686-pc-windows-msvc\release\appleid-anisette.exe", "$wd\LICENSE" "$stage\appleid\"
 } else { '  (no Rust or no third_party\WirDrop: Apple ID sign-in left out)' }
 
-if (-not $UsbOnly) {
 'driver'
 & "$repo\driver\regproxy\build.ps1" | Out-Null
 New-Item -ItemType Directory -Force "$stage\driver" | Out-Null
 Copy-Item "$repo\driver\regproxy\build\winawdl_regproxy.inf", "$repo\driver\regproxy\build\winawdl_regproxy.dll" "$stage\driver\"
+# WinUSB proxy for the USB Realtek cards (RTL8832CU): static INF, system winusb.sys.
+Copy-Item "$repo\driver\winusb\nekodrop_winusb.inf" "$stage\driver\"
 $now = Get-Date
 & $tools.StampInf -f "$stage\driver\winawdl_regproxy.inf" -d * -v "0.1.$(($now - [datetime]'2026-01-01').Days).$($now.Hour * 60 + $now.Minute)" | Out-Null
+& $tools.StampInf -f "$stage\driver\nekodrop_winusb.inf" -d * -v "0.1.$(($now - [datetime]'2026-01-01').Days).$($now.Hour * 60 + $now.Minute)" | Out-Null
 & $tools.Inf2Cat "/driver:$stage\driver" /os:10_X64 /uselocaltime | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed ($LASTEXITCODE)" }
-
-}
 
 'Explorer context menu (Windows 11 first level)'
 $shellBuild = "$repo\build\shellext"
@@ -150,64 +145,92 @@ foreach ($f in 'signtool.exe', 'signtool.exe.manifest', 'mssign32.dll', 'wintrus
 }
 
 
-'service and client'
-# Self-contained with a shared .NET 8 runtime in $stage (no compressed single-file
-# bundles): avoids shipping two copies of CoreCLR/BCL and lets Windows memory-map
-# assemblies as shared MEM_IMAGE instead of decompressing them into private RAM.
-# Publish into separate folders first and verify every shared file matches byte-for-byte
-# so package version drift between client and service cannot silently overwrite DLLs.
-$publishArgs = '--self-contained', 'true', '-p:PublishSingleFile=false', '-p:DebugType=none'
-if ($UsbOnly) { $publishArgs += '-p:NekoUsbOnly=true', "-p:Version=$ReleaseVersion" }
-$pubSvc = "$repo\build\publish-service"
-$pubCli = "$repo\build\publish-client"
-$pubLink = "$repo\build\publish-flclash-link"
-foreach ($d in $pubSvc, $pubCli, $pubLink) {
-  if (Test-Path $d) { Remove-Item $d -Recurse -Force }
-  New-Item -ItemType Directory -Force $d | Out-Null
-}
-dotnet publish "$repo\app\service\NekoDrop.Service.csproj" -c Release -o $pubSvc --nologo -v q @publishArgs
-if ($LASTEXITCODE -ne 0) { throw 'service publish failed' }
-dotnet publish "$repo\app\client\NekoDrop.csproj" -c Release -o $pubCli --nologo -v q @publishArgs
-if ($LASTEXITCODE -ne 0) { throw 'client publish failed' }
-# The optional Clash TUN watcher (#196) shares the same runtime folder.
-dotnet publish "$repo\app\flclash-link\FlClashLink.csproj" -c Release -r win-x64 -o $pubLink --nologo -v q @publishArgs
-if ($LASTEXITCODE -ne 0) { throw 'Clash egress watcher publish failed' }
+if ($wpf) {
+  'WPF rollback client and matching managed plugin host'
+  $publishArgs = '--self-contained', 'true', '-p:PublishSingleFile=false', '-p:DebugType=none'
+  & dotnet publish "$repo\app\client\NekoDrop.csproj" -c Release -o $stage --nologo -v q @publishArgs
+  if ($LASTEXITCODE) { throw 'WPF rollback publish failed' }
+  $hostOutput = "$repo\build\publish-plugin-host-wpf"
+  & dotnet publish "$repo\app\NekoDrop.PluginHost\NekoDrop.PluginHost.csproj" -c Release -o $hostOutput --nologo -v q @publishArgs
+  if ($LASTEXITCODE) { throw 'WPF plugin host publish failed' }
+  Copy-Item "$hostOutput\nekodrop-plugin-host.*" $stage -Force
+  foreach ($component in 'nekodrop.exe','nekodrop.dll','nekodrop-plugin-host.exe','nekodrop-plugin-host.dll','PresentationFramework.dll','coreclr.dll') {
+    if (!(Test-Path -LiteralPath "$stage\$component" -PathType Leaf)) { throw "Missing WPF rollback component: $component" }
+  }
+} else {
+  'Typecheck and build reference UI for workspace tests (not packaged)'
+  Push-Location "$repo\ui"
+  try {
+    if (-not $Offline) {
+      & npm.cmd ci --no-audit --no-fund
+      if ($LASTEXITCODE) { throw 'UI dependency install failed' }
+    }
+    & npm.cmd run typecheck
+    if ($LASTEXITCODE) { throw 'UI type check failed' }
+    & npm.cmd run build
+    if ($LASTEXITCODE) { throw 'UI production build failed' }
+  } finally { Pop-Location }
 
-$seen = @{}
-$conflicts = @()
-foreach ($dir in $pubSvc, $pubCli, $pubLink) {
-  foreach ($f in Get-ChildItem $dir -Recurse -File) {
-    $rel = $f.FullName.Substring($dir.Length + 1).ToLowerInvariant()
-    $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
-    if (-not $seen.ContainsKey($rel)) { $seen[$rel] = $hash }
-    elseif ($seen[$rel] -ne $hash) { $conflicts += $rel }
+}
+'Rust service and protocol workers'
+$cargo = (Get-Command cargo -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+if (-not $cargo -and (Test-Path "$env:USERPROFILE\.cargo\bin\cargo.exe")) { $cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe" }
+if (-not $cargo) { throw 'cargo not found: Rust toolchain is required to build the Rust backend workspace' }
+Push-Location "$repo\rust"
+try {
+  $buildArgs = @('build','--release','--locked','--workspace')
+  if ($wpf) { $buildArgs += @('--exclude','nekodrop-desktop','--exclude','nekodrop-plugin-host') }
+  else {
+    $buildArgs = @('build','--release','--locked','-p','nekodrop-gpui','-p','nekodrop-engine',
+                   '-p','nekodrop-plugin-host','-p','nekodrop-huaweishare','-p','nekodrop-flclash-shim')
+  }
+  & $cargo @buildArgs
+  if ($LASTEXITCODE -ne 0) { throw 'Rust backend workspace build failed' }
+} finally { Pop-Location }
+if ($wpf) {
+Copy-Item "$repo\rust\target\release\nekodrop-airdrop.exe" "$stage\nekodrop-airdrop.exe" -Force
+Copy-Item "$repo\rust\target\release\nekodrop-flclash-link.exe" "$stage\nekodrop-flclash-link.exe" -Force
+Copy-Item "$repo\rust\target\release\nekodrop-cli.exe" "$stage\nekodrop-cli.exe" -Force
+Copy-Item "$repo\rust\target\release\nekodrop-service.exe" "$stage\nekodrop-service-rs.exe" -Force
+foreach ($protocol in 'localsend', 'mta', 'quickshare', 'huaweishare', 'xiaomi') {
+  Copy-Item "$repo\rust\target\release\nekodrop-$protocol.exe" $stage -Force
+  & "$stage\nekodrop-$protocol.exe" --selftest
+  if ($LASTEXITCODE -ne 0) { throw "Rust nekodrop-$protocol self-test failed" }
+}
+# The AirDrop engine's identity (Windows CNG) and TLS handshake, offline.
+& "$stage\nekodrop-airdrop.exe" --selftest
+if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-airdrop self-test failed' }
+& "$stage\nekodrop-flclash-link.exe" --selftest
+if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-flclash-link self-test failed' }
+& "$stage\nekodrop-service-rs.exe" --selftest
+if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-service-rs self-test failed' }
+& "$stage\nekodrop-cli.exe" selftest
+if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-cli self-test failed' }
+& "$stage\nekodrop-cli.exe" verify-manifests "$repo"
+if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-cli manifest verification failed' }
+} else {
+  $release = Join-Path $repo 'rust\target\release'
+  foreach ($binary in 'nekodrop-engine.exe','nekodrop-plugin-host.exe','nekodrop-huaweishare.exe') {
+    Copy-Item -LiteralPath "$release\$binary" -Destination $stage -Force
+  }
+  Copy-Item "$release\nekodrop-gpui.exe" "$stage\nekodrop.exe" -Force
+  Copy-Item "$release\nekodrop-flclash-shim.exe" "$stage\nekodrop-flclash-link.exe" -Force
+  foreach ($binary in 'nekodrop-engine.exe','nekodrop-huaweishare.exe') {
+    & "$stage\$binary" --selftest
+    if ($LASTEXITCODE) { throw "$binary self-test failed" }
+  }
+  & "$stage\nekodrop-engine.exe" cli verify-manifests "$repo"
+  if ($LASTEXITCODE) { throw 'Manifest verification failed' }
+  foreach ($managed in 'coreclr.dll','hostfxr.dll','PresentationFramework.dll','nekodrop.dll','nekodrop-plugin-host.dll') {
+    if (Test-Path -LiteralPath "$stage\$managed") { throw "Managed desktop artifact in staging: $managed" }
   }
 }
-if ($conflicts.Count -gt 0) {
-  throw "Shared .NET runtime conflict between service, client and Clash watcher (keep package versions aligned): $(($conflicts | Sort-Object -Unique) -join ', ')"
-}
-Copy-Item "$pubSvc\*" $stage -Recurse -Force
-Copy-Item "$pubCli\*" $stage -Recurse -Force
-Copy-Item "$pubLink\*" $stage -Recurse -Force
-# The WPF runtime pack ships satellite resources for 13 languages even though the
-# client lists 9 in SatelliteResourceLanguages (the property does not filter the
-# framework's satellites). Drop the rest: about 8 MB of the installed size.
-$satellites = 'zh-Hans', 'zh-Hant', 'en', 'fr', 'es', 'ko', 'ja', 'ru', 'uk'
-foreach ($dir in Get-ChildItem $stage -Directory | Where-Object { $_.Name -notin $satellites }) {
-  # Only a satellite folder (one holding *.resources.dll) goes; nothing else.
-  if (Get-ChildItem $dir.FullName -Filter '*.resources.dll' -File -ErrorAction SilentlyContinue) {
-    Remove-Item -LiteralPath $dir.FullName -Recurse -Force
-  }
-}
-# The card catalog's offline checks (app/service/CardCatalog.cs): no card or admin rights needed.
-& "$stage\NekoDropService.exe" --selftest
-if ($LASTEXITCODE -ne 0) { throw 'service self-test failed' }
 Copy-Item "$repo\installer\install.ps1", "$repo\installer\uninstall.ps1", "$repo\installer\setup-tap.ps1",
           "$repo\installer\restore.ps1", "$repo\installer\restore.cmd",
           "$repo\installer\report.ps1", "$repo\installer\report.cmd" $stage
 # uninstall.ps1 and setup-tap.ps1 have no self-test: parse them (and the rest)
 # under Windows PowerShell 5.1 so a syntax error fails the build (#22).
-foreach ($script in 'install.ps1', 'uninstall.ps1', 'setup-tap.ps1', 'restore.ps1', 'report.ps1', 'scripts\airdrop-beacon.ps1') {
+foreach ($script in 'install.ps1', 'uninstall.ps1', 'setup-tap.ps1', 'restore.ps1', 'report.ps1') {
   & powershell.exe -NoProfile -Command "`$e = `$null; [void][Management.Automation.Language.Parser]::ParseFile('$stage\$script', [ref]`$null, [ref]`$e); if (`$e) { `$e | ForEach-Object { `$_.ToString() }; exit 1 }"
   if ($LASTEXITCODE -ne 0) { throw "$script does not parse" }
 }
@@ -218,33 +241,17 @@ foreach ($script in 'install.ps1', 'uninstall.ps1', 'restore.ps1', 'report.ps1')
   if ($LASTEXITCODE -ne 0) { throw "$script self-test failed ($LASTEXITCODE)" }
 }
 
-'downloads'
-$py = "$downloads\python-$PythonVersion-embed-amd64.zip"
-$tap = "$downloads\tap-windows-$TapVersion.exe"
-if (-not $Offline) {
-  if (-not (Test-Path $py)) {
-    Invoke-WebRequest "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip" -OutFile $py -UseBasicParsing
-  }
-  if (-not $UsbOnly -and -not (Test-Path $tap)) {
-    Invoke-WebRequest "https://build.openvpn.net/downloads/releases/tap-windows-$TapVersion-Win10.exe" -OutFile $tap -UseBasicParsing
-  }
+# Refuse packages contaminated by legacy bridge or service outputs.
+$legacy = Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
+  $_.Name -match '^(python(w|[0-9]+)?\.(exe|dll|zip)|NekoDropService\.(exe|dll))$|\.(py|pyc|pyd)$'
 }
-if (Test-Path $py) {
-  Expand-Archive $py "$stage\python" -Force
-  # Drop unused embeddable extensions/files unreachable from AirDrop, Quick Share,
-  # Huawei Share and their bundled dependencies (~2.36 MB).
-  foreach ($unused in 'sqlite3.dll', '_sqlite3.pyd', 'python.cat', 'pythonw.exe',
-                      '_zoneinfo.pyd', '_msi.pyd', 'winsound.pyd') {
-    Remove-Item (Join-Path "$stage\python" $unused) -Force -ErrorAction SilentlyContinue
-  }
-  # The embeddable distribution's ._pth fixes sys.path: list the engine's folder
-  # there, since its modules import each other.
-  $pth = Get-ChildItem "$stage\python" -Filter 'python*._pth' | Select-Object -First 1
-  Add-Content $pth.FullName '..\airdrop'
-  & "$PSScriptRoot\stage-quickshare.ps1" -Stage $stage -Downloads $downloads -Offline:$Offline
-  & "$PSScriptRoot\stage-huawei.ps1" -Stage $stage -Downloads $downloads -Offline:$Offline
-} elseif ($UsbOnly) { throw 'USB release requires bundled Python' } else { '  (no Python embeddable: the client falls back to a Python on PATH)' }
-if (-not $UsbOnly -and (Test-Path $tap)) {
+if ($legacy) { throw "Legacy runtime in payload: $($legacy.FullName -join ', ')" }
+'downloads'
+$tap = "$downloads\tap-windows-$TapVersion.exe"
+if (-not $Offline -and -not (Test-Path $tap)) {
+  Invoke-WebRequest "https://build.openvpn.net/downloads/releases/tap-windows-$TapVersion-Win10.exe" -OutFile $tap -UseBasicParsing
+}
+if (Test-Path $tap) {
   $sig = Get-AuthenticodeSignature $tap
   if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenVPN') {
     throw "tap-windows installer is not validly signed by OpenVPN: $($sig.Status)"
@@ -253,32 +260,20 @@ if (-not $UsbOnly -and (Test-Path $tap)) {
 }
 
 'licenses'
+$intel = if ($env:NEKODROP_INTEL_FIRMWARE_ROOT) { $env:NEKODROP_INTEL_FIRMWARE_ROOT } else { "$repo\third_party\ForbiddenItlwm" }
+Copy-Item "$repo\third_party\androp\LICENSE" "$stage\HuaweiShare-LICENSE.txt"
+Copy-Item "$repo\third_party\androp\NOTICE.en.md" "$stage\HuaweiShare-NOTICE.md"
 New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
-if (-not $UsbOnly) {
-  Copy-Item "$repo\third_party\ForbiddenItlwm\LICENSE" "$stage\licenses\ForbiddenItlwm-GPL-2.0.txt"
-  Copy-Item "$repo\third_party\ForbiddenItlwm\iwlwifi-firmware-license" "$stage\licenses\iwlwifi-firmware.txt"
-}
+Copy-Item "$intel\LICENSE" "$stage\licenses\ForbiddenItlwm-GPL-2.0.txt"
+Copy-Item "$intel\iwlwifi-firmware-license" "$stage\licenses\iwlwifi-firmware.txt"
 Copy-Item "$repo\third_party\winawdl\LICENSE" "$stage\licenses\winawdl-MIT.txt"
 Copy-Item "$repo\third_party\winawdl\awdl\LICENSE" "$stage\licenses\awdld-GPL-3.0.txt"
 Copy-Item "$repo\third_party\winawdl\airdrop\LICENSE" "$stage\licenses\airdrop-engine-MIT.txt"
 Copy-Item "$repo\LICENSE" "$stage\licenses\nekodrop-GPL-2.0.txt"
-if (-not $UsbOnly) {
-  Copy-Item "$rtw89Build\firmware\LICENCE.rtlwifi_firmware.txt" "$stage\licenses\rtlwifi-firmware.txt"
-  Copy-Item "$mtBuild\firmware\LICENCE.mediatek" "$stage\licenses\mediatek-firmware.txt"
-  Copy-Item "$repo\mtkradio\third_party\connac3\LICENSE" "$stage\licenses\mt7925-connac3-BSD-3-Clause-Clear.txt"
-  Copy-Item "$repo\mtradio\LICENSE.mt76" "$stage\licenses\mt76-BSD-3-Clause.txt"
-} else {
-  Copy-Item "$usbRoot\third_party\devourer-mt76x2u\LICENSE" "$stage\licenses\mt7612u-devourer.txt"
-  Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\share\libusb\copyright" "$stage\licenses\libusb.txt"
-  $vcpkgInstalled = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
-  $openssl = Join-Path $vcpkgInstalled 'tools\openssl\openssl.exe'
-  New-Item -ItemType Directory -Force "$stage\openssl" | Out-Null
-  Copy-Item $openssl "$stage\openssl\"
-  Copy-Item "$vcpkgInstalled\bin\libcrypto-*.dll", "$vcpkgInstalled\bin\libssl-*.dll" "$stage\openssl\"
-  Copy-Item "$vcpkgInstalled\share\openssl\copyright" "$stage\licenses\OpenSSL.txt"
-  & "$stage\openssl\openssl.exe" version
-  if ($LASTEXITCODE -ne 0) { throw 'Bundled OpenSSL could not start' }
-}
+Copy-Item "$rtw89Build\firmware\LICENCE.rtlwifi_firmware.txt" "$stage\licenses\rtlwifi-firmware.txt"
+Copy-Item "$mtBuild\firmware\LICENCE.mediatek" "$stage\licenses\mediatek-firmware.txt"
+Copy-Item "$repo\mtkradio\third_party\connac3\LICENSE" "$stage\licenses\mt7925-connac3-BSD-3-Clause-Clear.txt"
+Copy-Item "$repo\mtradio\LICENSE.mt76" "$stage\licenses\mt76-BSD-3-Clause.txt"
 Copy-Item "$repo\third_party\winawdl\deps\wintun\LICENSE.txt" "$stage\licenses\wintun.txt"
 $devourerLicense = @("$repo\third_party\winawdl\upstream\devourer\LICENSE", "$repo\third_party\winawdl\radio\LICENSE") |
   Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -288,12 +283,20 @@ $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\P
           (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)) |
         Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if ($iscc) {
-  $defines = if ($UsbOnly) { @("/DAppVersion=$ReleaseVersion", '/DUsbOnly=1') } else { @() }
+  $defines = @()
+  if ($wpf) { $defines += '/DWpfRollback' }
   & $iscc @defines "$repo\installer\nekodrop.iss" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
-  Get-ChildItem "$repo\build\nekodrop-*-setup.exe" | Select-Object Name, Length
+  $pattern = if ($wpf) { 'rollback-wpf-*-setup.exe' } else { 'nekodrop-*-setup.exe' }
+  Get-ChildItem "$repo\build\$pattern" | Select-Object Name, Length
 } else {
-  $zip = "$repo\build\nekodrop-2.3.3-windows-x64.zip"
+  $iss = "$repo\installer\nekodrop.iss"
+  $definition = Select-String -LiteralPath $iss -Pattern '^\s*#define\s+AppVersion\s+"([^"]+)"' -CaseSensitive |
+    Select-Object -First 1
+  if (-not $definition) { throw "Could not parse #define AppVersion from $iss" }
+  $appVersion = $definition.Matches[0].Groups[1].Value
+  $prefix = if ($wpf) { 'rollback-wpf' } else { 'nekodrop' }
+  $zip = "$repo\build\$prefix-$appVersion-windows-x64.zip"
   Compress-Archive "$stage\*" $zip -Force
   "Inno Setup not found: made $zip instead (unzip, then run install.ps1 as administrator)."
 }

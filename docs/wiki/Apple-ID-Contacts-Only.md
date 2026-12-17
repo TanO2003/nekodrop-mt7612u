@@ -42,6 +42,7 @@
 | 「AOSKit.dll 被换成了新版 iCloud 的 64 位文件」 | 删除 `%LOCALAPPDATA%\WirDrop\icloud` 文件夹后重新登录，会自动重新下载 |
 | 没开高级数据保护，也报 `-22410` | 可能是电脑上旧版 iTunes / iCloud 留下的数据造成的。新版会自动把它移到备份并重试，请先升级（[#244](https://github.com/zheznanohana/nekodrop/issues/244)） |
 | HTTP 503、HTTP 401，或填过自定义请求头后报 `-22410` | 看「登录请求头（高级）」：Client Info 和 User-Agent 必须对应同一个 macOS 版本。不确定就把两项都清空，用默认值再试 |
+| 选择短信验证码登录时报 `HTTP 405` | 旧版使用了已废弃的短信验证接口，v3.1.1 已切换到 Apple 当前接口；如果短信仍无法发送，会自动回退到苹果设备验证码（[#421](https://github.com/zheznanohana/nekodrop/issues/421)） |
 | 等待证书时网络断了一下 | 会自动每 15 秒重试，最多再试 4 次（[#155](https://github.com/zheznanohana/nekodrop/issues/155)） |
 | 其他失败 | 设置 → 账号 → **导出登录日志…**，日志已脱敏，附到 issue 里（见 [反馈问题](Diagnostics-and-Feedback)） |
 

@@ -24,13 +24,13 @@
 ```
  nekodrop.exe（托盘程序，在你的用户会话里运行）
    │  · 界面、通知、右键「用 nekodrop 发送」
-   │  · AirDrop 引擎（Python）、蓝牙信标
-   │  · 可选模块：安卓互传 / 小米互传 / LocalSend / Quick Share / 华为分享（实验性）
+   │  · 传输引擎（Rust：AirDrop 与蓝牙信标；不再附带 Python）
+   │  · 可选模块：OPPO 互传 / 小米互传 / LocalSend / Quick Share / 华为分享（实验性）
    │  · 第三方模块：各自在 Windows 沙盒（AppContainer）里运行
    │
    │  JSON 管道
    ▼
- NekoDropService（后台服务，SYSTEM 权限）
+ NekoDropService（后台服务，Rust 编写，SYSTEM 权限）
    · 接管 / 归还网卡，管理 Wi-Fi，看门狗（哪个进程停了就重启哪个）
    │
    ├── 用户态 radio 驱动（每种芯片一个）
@@ -60,16 +60,16 @@
 
 | radio | 程序名 | 负责的网卡 | 来源 |
 |---|---|---|---|
-| `iwxradio` | `nekodrop-radio.exe` | Intel AX200 / AX201 / AX210 / AX211 / AX411 / AX203 / 9560、BE200 / BE201（实验性） | 移植自 OpenBSD / itlwm 的 `iwx` 驱动（ForbiddenItlwm） |
+| `iwxradio` | `nekodrop-radio.exe` | Intel AX200 / AX201 / AX210 / AX211 / AX411 / AX203 / 9560、BE200 / BE201 / BE211（Panther Lake，实验性） | 移植自 OpenBSD / itlwm 的 `iwx` 驱动（ForbiddenItlwm） |
 | `mtradio` | `nekodrop-radio-mt.exe` | MediaTek MT7902、MT7925 / AMD RZ717、MT7927 / AMD RZ738 | 从 Linux `mt76` 移植到用户态 |
-| `mtkradio` | `nekodrop-radio-mtk.exe` | MediaTek MT7922 / AMD RZ616、MT7921 / AMD RZ608 | 从 Linux `mt76` 移植到用户态 |
-| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE、RTL8852BE | 基于 winawdl / devourer |
+| `mtkradio` | `nekodrop-radio-mtk.exe` | MediaTek MT7922 / AMD RZ616、MT7921 / AMD RZ608、MT7920 | 从 Linux `mt76` 移植到用户态 |
+| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE、RTL8852BE、RTL8822CE | 基于 winawdl / devourer |
 | `rtw89radio` | `nekodrop-radio-rtw89.exe` | Realtek RTL8922AE | 从 Linux `rtw89` 移植到用户态 |
 
 radio 会加载网卡固件，通过用户态 DMA 和网卡交换数据，然后在同一张卡上开两个“接口”：
 
 - **接口 0：AWDL**。监听和发送苹果的 AWDL 帧。AirDrop 一般在信道 6、44 或 149 上。
-- **接口 1：普通 Wi-Fi 客户端**。像普通电脑一样连你的路由器，支持 WPA2（四次握手等）。**只有部分 radio 有这个能力**：Intel（BE200 除外）和 MT7902 / MT7925 / MT7922 有；Realtek、MT7921、MT7927 和 BE200 目前没有或暂时关闭，所以它们只能按需运行。
+- **接口 1：普通 Wi-Fi 客户端**。像普通电脑一样连你的路由器，支持 WPA2（四次握手等）。**只有部分 radio 有这个能力**：Intel（BE200 除外，BE201 / BE211 为实验性）和 MT7902 / MT7925 / MT7922 / MT7920 有；Realtek、MT7921、MT7927 和 BE200 目前没有或暂时关闭，所以它们只能按需运行。
 
 服务会读取每张卡的能力清单（`CardCatalog`）：卡不支持同时联网，就自动按需运行；卡的 Wi-Fi 客户端不支持 2.4 GHz（MediaTek 这几张），同时模式就只连路由器的 5 GHz。
 
@@ -79,14 +79,14 @@ radio 会加载网卡固件，通过用户态 DMA 和网卡交换数据，然后
 
 ### 4. AirDrop 引擎：传文件
 
-一个 Python 程序（随安装包附带 Python，不用你装）在 awdl0 上实现 AirDrop 本身：用 mDNS 发现设备，用 HTTPS（默认 8771 端口）走 `/Discover`、`/Ask`、`/Upload` 流程，边收边解包写盘。
+自 v3.0.5 起，传输协议引擎与后台服务已全面改用原生 **Rust**（不再随安装包附带 Python 运行时）。AirDrop 引擎在 awdl0 上用 mDNS 发现设备，用 HTTPS（默认 8771 端口）走 `/Discover`、`/Ask`、`/Upload` 流程，支持 8 GB 及以上超大文件流式收发，边收边解包写盘。
 
 ### 5. 蓝牙：打招呼
 
 AirDrop 在 Wi-Fi 传输之前先用**低功耗蓝牙（BLE）**：
 
 - iPhone 打开分享面板时会发蓝牙广播，告诉附近“我想 AirDrop”。按需模式下，nekodrop 托盘程序就是靠被动监听这个广播，才知道该去接管网卡的。
-- 电脑也会发蓝牙信标“叫醒”附近的 iPhone，让它进入 AirDrop 监听状态、列出这台电脑。发完大文件后还会再脉冲一次。
+- 电脑也会发蓝牙信标“叫醒”附近的 iPhone，让它进入 AirDrop 监听状态、列出这台电脑。如果 8 秒内没找到 Apple 设备会自动补发（每次打开窗口最多补两次），切回久开窗口或发完文件后也会按需再发一次，但不会在后台反复发送打扰手机。
 
 所以**蓝牙必须开着并能正常工作**。如果 Windows 没能发出蓝牙广播，雷达上会显示「Windows 未能启动蓝牙广播。检查蓝牙是否开启，或在对方打开 AirDrop 分享面板。」
 
@@ -108,7 +108,7 @@ AirDrop 在 Wi-Fi 传输之前先用**低功耗蓝牙（BLE）**：
 
 ## 可选模块和沙盒
 
-安卓互传、主题、悬浮窗等功能都做成了可以加装、卸掉的模块。nekodrop 自带的模块随安装包一起提供；别人写的第三方模块运行在 Windows 沙盒里，只能使用安装时列出的权限。详见 [插件、商店与主题](Plugins-Store-and-Themes)。
+OPPO 互传、主题、悬浮窗等功能都做成了可以加装、卸掉的模块。nekodrop 自带的模块随安装包一起提供；别人写的第三方模块运行在 Windows 沙盒里，只能使用安装时列出的权限。详见 [插件、商店与主题](Plugins-Store-and-Themes)。
 
 ## 归还网卡
 

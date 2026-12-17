@@ -50,7 +50,7 @@ Mac 的 AirDrop 有时停在信道 6，而电脑跟着 iPhone 待在 149。把 *
 
 ### 电脑找 iPhone 很慢
 
-电脑靠蓝牙信标叫醒 iPhone。确认蓝牙开着；发不出信标时，诊断报告里会写原因。
+电脑靠蓝牙信标叫醒 iPhone。确认蓝牙开着；发不出信标时，诊断报告里会写原因。v3.0.8–v3.1.0 做了几项改进：约 8 秒没收到回应会自动再唤醒（最多两次）、90 秒内重新打开或切回发送窗口会再次唤醒、iPhone 刚唤醒丢连接时会在 0.15 秒后自动重试（[#473](https://github.com/zheznanohana/nekodrop/issues/473)）。
 
 ### iPhone 上出现两个这台电脑
 
@@ -130,7 +130,7 @@ nekodrop 接管网卡时没法开热点，也暂时不会支持热点模式。�
 
 同时模式下，代理软件自动选网卡时可能跳过 nekodrop 的虚拟网卡。
 
-**推荐：让 nekodrop 自动处理。** v2.8.8 起，nekodrop 检测到 Clash（mihomo 内核）的 TUN 网卡时，会自动打开「Clash TUN 联动」并弹出通知。在 **设置 → 插件** 移除后，不会再自动打开，需要时可以在同一处加装。打开后，代理的出口会自动跟着 nekodrop 的联网方式切换，支持 FlClash、Clash Verge Rev（服务模式请用 v2.7.3 或更新版本）和 mihomo。FlClash 需要先开启一次本机外部控制器，地址设为 `127.0.0.1`。
+**推荐：让 nekodrop 自动处理。** v2.8.8 起，nekodrop 检测到 Clash（mihomo 内核）的 TUN 网卡时，会自动打开「Clash TUN 联动」并弹出通知。在 **设置 → 插件** 移除后，不会再自动打开，需要时可以在同一处加装。打开后，代理的出口会自动跟着 nekodrop 的联网方式切换，支持 FlClash、Clash Verge Rev（服务模式请用 v2.7.3 或更新版本）和 mihomo。FlClash 需要先开启一次本机外部控制器，地址设为 `127.0.0.1`。从 v2.5/v2.6 升级留下的旧版 Clash 开始菜单快捷方式会在升级或卸载 v3.1.5+ 时自动清理（[#481](https://github.com/zheznanohana/nekodrop/issues/481)）。
 
 **手动设置**：先关掉 TUN，在 PowerShell 里运行：
 
@@ -156,7 +156,7 @@ Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Format-Table I
 
 ### 网卡还给 Windows 后，没有自动连回 Wi-Fi
 
-v2.7.11 修复了这个问题（[#334](https://github.com/zheznanohana/nekodrop/issues/334)），请升级。
+v2.7.11 修复了这个问题（[#334](https://github.com/zheznanohana/nekodrop/issues/334)）；v3.0.8 起还会准确重连回归还前的那个 Wi-Fi（包括校园网 / 企业网 802.1X，[#473](https://github.com/zheznanohana/nekodrop/issues/473)），请升级。
 
 ---
 
@@ -170,9 +170,9 @@ v2.7.11 修复了这个问题（[#334](https://github.com/zheznanohana/nekodrop/
 
 需要 Windows 10 2004（19041）或更高（[#154](https://github.com/zheznanohana/nekodrop/issues/154)）。
 
-### 装好后找不到安卓互传、主题、悬浮窗或列表视图
+### 装好后找不到 OPPO 互传、主题、悬浮窗或列表视图
 
-新安装默认只打开 AirDrop 和雷达视图，其他功能在 **设置 → 插件** 里加装。安卓互传、LocalSend 等协议加装后，还要到 **设置 → 互传与中继** 打开开关。见 [插件、商店与主题](Plugins-Store-and-Themes)。
+新安装默认只打开 AirDrop 和雷达视图，其他功能在 **设置 → 插件** 里加装。OPPO 互传、LocalSend 等协议加装后，还要到 **设置 → 互传与中继** 打开开关。见 [插件、商店与主题](Plugins-Store-and-Themes)。
 
 ### 更新下载很慢
 
@@ -180,7 +180,7 @@ v2.7.11 修复了这个问题（[#334](https://github.com/zheznanohana/nekodrop/
 
 ### MT7921 / MT7922 突然从电脑里消失，重启也没用
 
-网卡可能卡在了异常状态，普通重启不会给它断电。**关机，拔掉电源（台式机关掉电源开关），等一分钟再开机**（[#338](https://github.com/zheznanohana/nekodrop/issues/338)）。
+v3.1.1 起，nekodrop 在把 MT7921 / MT7922 归还给 Windows 前会先重置网卡，修复了休眠唤醒后出现代码 10 的问题（[#474](https://github.com/zheznanohana/nekodrop/issues/474)），请先升级。如果网卡仍然卡在异常状态，普通重启不会给它断电，请**关机，拔掉电源（台式机关掉电源开关），等一分钟再开机**（[#338](https://github.com/zheznanohana/nekodrop/issues/338)）。
 
 ### 日志里有 `WinError 10013`，收不到文件
 

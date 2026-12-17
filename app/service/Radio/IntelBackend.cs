@@ -14,20 +14,23 @@ public sealed class IntelBackend : IVendorBackend
     public IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s)
     {
         var args = new List<string> { s.Channel.ToString(), "--width", s.Width.ToString() };
-        if (s.Kernel) args.Add("--kernel");
         if (!string.IsNullOrEmpty(s.Country)) args.AddRange(["--country", s.Country]);
         if (s.StaConf is not null) args.AddRange(["--sta-config", s.StaConf]);
         var caps = s.Profile.Capabilities;
         var supported = chip.Supported(s.Profile);
-        if (!s.Kernel && caps.SupportsFastSend) args.AddRange(["--tx-window", "64"]);
-        if (s.Aggregate && !s.Kernel && caps.SupportsAggregate) args.Add("--aggregate");
-        // The firmware scan, the station the plan names and the firmware's Wi-Fi/Bluetooth
-        // arbitration are the user-mode radio's; nekodrop-wlan.sys keeps its own.
-        if (s.FastUnlock && !s.Kernel && supported.HasFlag(RadioOptions.FastUnlock)) args.Add("--fast-unlock");
-        if (s.CoexPlan && !s.Kernel && supported.HasFlag(RadioOptions.CoexPlan)) args.Add("--coex-plan");
-        if (s.BtCoexBalanced && !s.Kernel) args.AddRange(["--bt-coex", "1"]);
-        if (s.HighThroughput && !s.Kernel && supported.HasFlag(RadioOptions.HighThroughput)) args.Add("--he80");
-        if (!s.Kernel) args.AddRange(chip.ChipArgs(s));
+        if (caps.SupportsFastSend) args.AddRange(["--tx-window", "64"]);
+        if (s.Aggregate && caps.SupportsAggregate) args.Add("--aggregate");
+        if (s.FastUnlock && supported.HasFlag(RadioOptions.FastUnlock)) args.Add("--fast-unlock");
+        if (s.CoexPlan && supported.HasFlag(RadioOptions.CoexPlan)) args.Add("--coex-plan");
+        if (s.BtCoexBalanced) args.AddRange(["--bt-coex", "1"]);
+        if (s.HighThroughput && supported.HasFlag(RadioOptions.HighThroughput)) args.Add("--he80");
+        /* BE200 answers peers' receive ADDBA (#439 fixed the _staq / ADDBA stalls
+         * that made the firmware's receive sessions unusable on the FM radio).
+         * The BE211 runs the same Bz/MLD listener on the WH radio, so it takes the
+         * same help: without it every peer's request is declined (status 37) and
+         * uploads run one MPDU at a time (2026-12-12). */
+        if (s.Profile.DeviceId == "272B" || CardCatalog.IsBe211(s.Profile)) args.Add("--bz-block-ack");
+        args.AddRange(chip.ChipArgs(s));
         return args;
     }
 }
@@ -41,21 +44,29 @@ public sealed class IwxChip : IChipModule
     // IwxDevice::stop() resets the firmware and DMA; a hard kill leaves the card degraded.
     public ChipTraits Traits { get; } = new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true };
 
-    /// <summary>The station options need Concurrent (the radio runs the station); the high-throughput
-    /// mode needs A-MPDU sending, which the Bz/MLD cards (BE200, BE201) do not have.</summary>
+    /// <summary>The station options need Concurrent (the radio runs the station).
+    /// --he80 is the 22000/AX210 listener's high-throughput mode; the Bz/MLD cards
+    /// aggregate with --aggregate instead and keep their own listener layout.</summary>
     public RadioOptions Supported(AdapterProfile profile)
     {
         var caps = profile.Capabilities;
         var options = RadioOptions.None;
         if (caps.SupportsConcurrentWifi)
             options |= RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6;
-        if (caps.SupportsAggregate) options |= RadioOptions.HighThroughput;
+        /* --he80 is the 22000/AX210 listener's mode. The BE211 (E440, WH radio)
+         * aggregates through --aggregate, but HE80 on that MLD listener is untested;
+         * the VHT80 path is the one measured at 23.8 MB/s receiving and 24.6 MB/s
+         * peak sending (18+ MB/s sustained), so it stays there. Every other card
+         * keeps the options it shipped with. The BE200 takes the BE211's MLD
+         * send path, so it stays off --he80 as well. */
+        if (caps.SupportsAggregate && !CardCatalog.IsBe211(profile) && !CardCatalog.IsBe200(profile))
+            options |= RadioOptions.HighThroughput;
         return options;
     }
 
-    /// <summary>AX201 SoF/HR2 (docs/AX201-SOF.md): channel 149 at 20 MHz, without HE80.</summary>
+    /// <summary>AX201 SoF/HR2 (docs/AX201-SOF.md): 5 GHz at 20 MHz, without HE80 (44 stalls at 80 MHz too, #478).</summary>
     public RadioStart Adapt(RadioStart s) =>
-        s.Ax201SofNarrow149 && s.Profile == CardCatalog.Ax201SofHr && !s.Kernel && s.Channel == 149
+        s.Ax201SofNarrow149 && CardCatalog.IsAx201SofHr(s.Profile) && s.Channel > 14
             ? s with { Width = 20, HighThroughput = false, AwdlHe80Off = true }
             : s;
 

@@ -129,7 +129,7 @@ public sealed partial class App
             ("module-dialog", () => new ModuleDialogWindow("My Share", new ModuleDialog("Pair with Pixel 9?", "Type the code shown on the phone.", ["Cancel", "Pair"], new("Code", "", 6))), 0),
             ("xiaomi-pair", () =>
             {
-                Xiaomi.StartForTest(Path.GetTempPath());
+                Xiaomi.Ready("127.0.0.1", XiaomiShareEngine.FirstPort);
                 return new XiaomiShareWindow(Xiaomi);
             }, 0),
             ("appleid", () => new AppleIdWindow(), 0),

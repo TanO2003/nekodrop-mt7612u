@@ -24,13 +24,13 @@ That directly explains the things users run into most:
 ```
  nekodrop.exe (tray app, runs in your user session)
    │  · UI, notifications, "Send with nekodrop" in Explorer
-   │  · AirDrop engine (Python), Bluetooth beacon
-   │  · optional modules: Android Share / Xiaomi Share / LocalSend / Quick Share / Huawei Share (experimental)
+   │  · Transfer engine (Rust: AirDrop & Bluetooth beacon; no Python runtime)
+   │  · optional modules: OPPO Share / Xiaomi Share / LocalSend / Quick Share / Huawei Share (experimental)
    │  · third-party modules: each in its own Windows sandbox (AppContainer)
    │
    │  JSON pipe
    ▼
- NekoDropService (background service, SYSTEM)
+ NekoDropService (background service, written in Rust, SYSTEM)
    · takes / returns the card, manages Wi-Fi, watchdog (restarts whatever stops)
    │
    ├── user-mode radio driver (one per chip family)
@@ -60,16 +60,16 @@ The card is really driven by an ordinary program (a radio), one per chip family:
 
 | Radio | Program | Cards | Origin |
 |---|---|---|---|
-| `iwxradio` | `nekodrop-radio.exe` | Intel AX200 / AX201 / AX210 / AX211 / AX411 / AX203 / 9560, BE200 / BE201 (experimental) | Port of the OpenBSD / itlwm `iwx` driver (ForbiddenItlwm) |
+| `iwxradio` | `nekodrop-radio.exe` | Intel AX200 / AX201 / AX210 / AX211 / AX411 / AX203 / 9560, BE200 / BE201 / BE211 (Panther Lake, experimental) | Port of the OpenBSD / itlwm `iwx` driver (ForbiddenItlwm) |
 | `mtradio` | `nekodrop-radio-mt.exe` | MediaTek MT7902, MT7925 / AMD RZ717, MT7927 / AMD RZ738 | Linux `mt76` ported to user mode |
-| `mtkradio` | `nekodrop-radio-mtk.exe` | MediaTek MT7922 / AMD RZ616, MT7921 / AMD RZ608 | Linux `mt76` ported to user mode |
-| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE, RTL8852BE | Based on winawdl / devourer |
+| `mtkradio` | `nekodrop-radio-mtk.exe` | MediaTek MT7922 / AMD RZ616, MT7921 / AMD RZ608, MT7920 | Linux `mt76` ported to user mode |
+| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE, RTL8852BE, RTL8822CE | Based on winawdl / devourer |
 | `rtw89radio` | `nekodrop-radio-rtw89.exe` | Realtek RTL8922AE | Linux `rtw89` ported to user mode |
 
 The radio loads the card's firmware, exchanges data with the card through user-mode DMA, and runs two "interfaces" on one card:
 
 - **Interface 0: AWDL.** Listens for and sends Apple's AWDL frames. AirDrop usually sits on channel 6, 44 or 149.
-- **Interface 1: an ordinary Wi-Fi client.** Joins your router like any computer, with WPA2 (four-way handshake and so on). **Only some radios have this**: Intel (except BE200) and MT7902 / MT7925 / MT7922 do; Realtek, MT7921, MT7927 and BE200 currently don't, or have it switched off, so they run on demand only.
+- **Interface 1: an ordinary Wi-Fi client.** Joins your router like any computer, with WPA2 (four-way handshake and so on). **Only some radios have this**: Intel (except BE200; BE201 / BE211 are experimental) and MT7902 / MT7925 / MT7922 / MT7920 do; Realtek, MT7921, MT7927 and BE200 currently don't, or have it switched off, so they run on demand only.
 
 The service reads each card's capability list (`CardCatalog`): if a card can't keep Wi-Fi beside AirDrop, it runs on demand; if a card's Wi-Fi client can't do 2.4 GHz (these MediaTek cards), Concurrent mode joins only the router's 5 GHz band.
 
@@ -79,14 +79,14 @@ The service reads each card's capability list (`CardCatalog`): if a card can't k
 
 ### 4. The AirDrop engine: moving files
 
-A Python program (Python ships with the installer; you don't install it) implements AirDrop itself on awdl0: device discovery over mDNS, then HTTPS (port 8771 by default) for the `/Discover`, `/Ask` and `/Upload` steps, unpacking and writing files as they stream in.
+Since v3.0.5, the transfer protocol engines and the background service run on native **Rust** (no Python runtime is bundled any more). The AirDrop engine runs on awdl0: device discovery over mDNS, then HTTPS (port 8771 by default) for `/Discover`, `/Ask` and `/Upload`, streaming and unpacking files (including files of 8 GB and more) straight to disk.
 
 ### 5. Bluetooth: saying hello
 
 Before any Wi-Fi transfer, AirDrop uses **Bluetooth Low Energy (BLE)**:
 
 - An iPhone with the share sheet open advertises over Bluetooth that it wants to AirDrop. In On-demand mode, nekodrop's tray app passively listens for exactly this to know when to take the card.
-- The PC also sends a Bluetooth beacon to wake nearby iPhones so they start listening for AirDrop and list the PC. It pulses again after a large transfer.
+- The PC also sends a Bluetooth beacon to wake nearby iPhones so they start listening for AirDrop and list the PC. If no Apple device appears within 8 seconds it retries (at most twice per window open), and returning to an open window or finishing a send pulses again as needed—never repeatedly in the background.
 
 So **Bluetooth has to be on and working**. If Windows couldn't start Bluetooth advertising, the radar says "Windows did not start Bluetooth advertising. Check Bluetooth, or open AirDrop on the other device."
 

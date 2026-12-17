@@ -42,6 +42,7 @@ Click **Sign in with Apple ID…**, enter your Apple ID (e-mail or phone) and pa
 | "AOSKit.dll was replaced by a newer iCloud's 64-bit one" | Delete the folder `%LOCALAPPDATA%\WirDrop\icloud` and sign in again; it's downloaded again |
 | `-22410` without Advanced Data Protection | Data left by an old iTunes / iCloud on the PC can cause it. Newer versions move it to a backup and try again, so update first ([#244](https://github.com/zheznanohana/nekodrop/issues/244)) |
 | HTTP 503, HTTP 401, or `-22410` after entering custom headers | Check **Sign-in headers (advanced)**: Client Info and User-Agent must describe the same macOS version. If unsure, clear both and try the defaults |
+| `HTTP 405` when signing in with an SMS code | Older versions called a retired SMS endpoint; v3.1.1 switched to Apple's current endpoint and falls back to an Apple-device code if SMS cannot be sent ([#421](https://github.com/zheznanohana/nekodrop/issues/421)) |
 | The network blipped while waiting for the certificate | It retries every 15 seconds, up to 4 more times ([#155](https://github.com/zheznanohana/nekodrop/issues/155)) |
 | Anything else | Settings → Accounts → **Export sign-in log…** (redacted) and attach it to an issue (see [Diagnostics and feedback](Diagnostics-and-Feedback-en)) |
 

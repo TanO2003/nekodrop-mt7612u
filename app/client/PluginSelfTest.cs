@@ -17,11 +17,70 @@ internal static class PluginSelfTest
       "kind": "transport",
       "category": "protocol",
       "minNekodrop": "2.0.0",
-      "entry": { "type": "python", "script": "bridge.py" },
+      "entry": { "type": "exe", "program": "bridge.exe" },
       "firewall": ["tcp:49152-49160", "udp:5683"],
       "publisher": "Example"
     }
     """;
+
+    sealed class FakeWorker : IBridgeWorker
+    {
+        public readonly List<string> Lines = [];
+        public bool HasExited { get; set; }
+        public event Action<string>? Output { add { } remove { } }
+        public event Action<string>? Error { add { } remove { } }
+        public event Action? Exited { add { } remove { } }
+        public void BeginReading() { }
+        public void WriteLine(string line) => Lines.Add(line);
+        public bool WaitForExit(int milliseconds) => HasExited = true;
+        public void Kill() => HasExited = true;
+        public void Dispose() { }
+    }
+
+    /// <summary>A bridge whose network and process are the test's.</summary>
+    sealed class NetworkBridge : BridgeEngine
+    {
+        public (string, int)? Lan;
+        public bool NoLan;
+        public readonly List<(string Address, FakeWorker Worker)> Started = [];
+        protected override string Label => "test";
+        public override string StoppedEvent => "test-stopped";
+        protected override bool Enabled(Settings settings) => true;
+        protected override bool RunsWithoutLan => NoLan;
+        protected override (string Address, int Prefix)? FindAddress() => Lan;
+        protected override (string Program, string[] Args)? Launcher() => ("test", []);
+        protected override IBridgeWorker? StartWorker(System.Diagnostics.ProcessStartInfo start, Settings settings)
+        {
+            var worker = new FakeWorker();
+            Started.Add((start.ArgumentList[start.ArgumentList.IndexOf("--address") + 1], worker));
+            return worker;
+        }
+    }
+
+    /// <summary>What App relies on when it applies the settings again after a network change.</summary>
+    static void NetworkChanges(Action<bool, string> check)
+    {
+        var settings = new Settings();
+        using var lan = new NetworkBridge();
+        lan.Apply(settings);
+        check(lan.Started.Count == 0, "no network: a LAN module waits");
+        lan.Lan = ("192.168.1.5", 24);
+        lan.Apply(settings);
+        check(lan.Started.Count == 1 && lan.Started[0].Address == "192.168.1.5", "the network came: it starts");
+        check(lan.Started.Count == 1 && lan.Started[0].Worker.Lines.Any(l => l.Contains("\"look\"") && l.Contains("false")), "it runs with no panel open, look off");
+        lan.Apply(settings);
+        check(lan.Started.Count == 1 && !lan.Started[0].Worker.HasExited, "same address: left alone");
+        lan.Lan = ("10.0.0.7", 24);
+        lan.Apply(settings);
+        check(lan.Started.Count == 2 && lan.Started[0].Worker.HasExited && lan.Started[1].Address == "10.0.0.7", "another network: restarted with the new address");
+        lan.Lan = null;
+        lan.Apply(settings);
+        check(lan.Started.Count == 2 && lan.Started[1].Worker.HasExited, "the network went: it stops");
+
+        using var bluetooth = new NetworkBridge { NoLan = true };
+        bluetooth.Apply(settings);
+        check(bluetooth.Started.Count == 1 && bluetooth.Started[0].Address == "", "a Bluetooth module runs without a network");
+    }
 
     public static int Run()
     {
@@ -30,18 +89,21 @@ internal static class PluginSelfTest
         bool Rejects(string json) { try { PluginManifest.Parse(json); return false; } catch (FormatException) { return true; } }
         string With(string key, string value) => Good.Replace(key, value);
 
+        NetworkChanges(Check);
         var m = PluginManifest.Parse(Good);
-        Check(m.Id == "org.example.echo" && m.Version == "1.0.0" && m.Entry == "bridge.py" && m.EntryType == "python", "good manifest");
+        Check(m.Id == "org.example.echo" && m.Version == "1.0.0" && m.Entry == "bridge.exe" && m.EntryType == "exe", "good manifest");
         Check(m.Firewall.Count == 2 && m.Firewall[1] == ("udp", "5683"), "firewall rules");
         Check(m.Name["zh"] == "回声互传", "localized name");
         Check(m.FitsVersion(new Version(2, 7, 2)) && !m.FitsVersion(new Version(1, 9)), "minNekodrop");
+        Check(typeof(PluginHost).Assembly.GetName().Version == typeof(PluginSelfTest).Assembly.GetName().Version, "the core has the client's version");
         Check(Rejects("[]") && Rejects("{"), "not an object");
         Check(Rejects(With("org.example.echo", "../evil")), "id with a path");
         Check(Rejects(With("org.example.echo", "Org.Example")), "id in capitals");
         Check(Rejects(With("\"transport\"", "\"view\"")), "only transports");
-        Check(Rejects(With("bridge.py", "../bridge.py")), "entry outside the folder");
-        Check(Rejects(With("bridge.py", "C:\\\\x.py")), "rooted entry");
-        Check(Rejects(With("bridge.py", "bridge.exe")), "python entry not .py");
+        Check(Rejects(With("bridge.exe", "../bridge.exe")), "entry outside the folder");
+        Check(Rejects(With("bridge.exe", "C:\\\\x.exe")), "rooted entry");
+        Check(Rejects(With("bridge.exe", "bridge.dll")), "entry not .exe");
+        Check(Rejects(With("\"exe\", \"program\": \"bridge.exe\"", "\"python\", \"script\": \"bridge.py\"")), "Python plugins are not supported");
         Check(Rejects(With("tcp:49152-49160", "tcp:80")), "privileged port");
         Check(Rejects(With("tcp:49152-49160", "icmp:1")), "unknown protocol");
         Check(Rejects(With("tcp:49152-49160", "tcp:49160-49152")), "reversed range");
@@ -91,7 +153,7 @@ internal static class PluginSelfTest
             Check(ExtractFails(Zip("slip.zip", "plugin.json", "../evil.txt"), _ => true), "zip slip");
             Check(ExtractFails(Zip("abs.zip", "C:/evil.txt"), _ => true), "absolute path");
             Check(ExtractFails(Zip("other.zip", "quickshare/a.py", "python/python.exe"), top => top == "quickshare"), "module file outside its names");
-            var ok = Zip("ok.zip", "plugin.json", "bridge.py", "lib/x.py");
+            var ok = Zip("ok.zip", "plugin.json", "bridge.exe", "lib/x.py");
             var target = Path.Combine(dir, "ok");
             PluginInstaller.Extract(ok, target, _ => true);
             Check(File.Exists(Path.Combine(target, "lib", "x.py")), "extract");
@@ -191,7 +253,7 @@ internal static class PluginSelfTest
         }
         Check(own.All(x => x.Builtin && x.Api == PluginManifest.CurrentApi && x.Id == "org.nekodrop." + x.Module), "built-in manifests");
         Check(own.All(x => x.DisplayName.Length > 0 && !x.DisplayName.StartsWith("store.item.", StringComparison.Ordinal)), "built-in names resolve");
-        Check(PluginInstaller.ModuleFiles.TryGetValue(Modules.QuickShare, out var qsFiles) && qsFiles.SequenceEqual(["quickshare"]), "quick share files");
+        Check(PluginInstaller.ModuleFiles.TryGetValue(Modules.QuickShare, out var qsFiles) && qsFiles.SequenceEqual(["nekodrop-quickshare.exe"]), "quick share files");
         Check(PluginInstaller.ModuleFiles.TryGetValue(Modules.Clash, out var clashFiles) && clashFiles.SequenceEqual(["nekodrop-flclash-link.*"]), "clash files");
         Check(Rejects(Good.Replace("\"kind\"", "\"builtin\": true, \"kind\"")), "third party cannot be builtin");
         Check(Rejects(Good.Replace("\"A sample\"", "\"@store.title\"")), "third party cannot use nekodrop strings");
@@ -256,6 +318,42 @@ internal static class PluginSelfTest
         e3.DialogDone(2, null, null);
         e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 4, ["title"] = "x" });
         Check(dialogs == 1 && PluginPermissions.Optional.Contains(PluginPermissions.Dialog), "dialog: closing it holds the next, and the user can turn them off");
+
+        // Plugin interactive bar (ui-bar) and menu items (ui-menu), api 3 only.
+        static string BarError(string json)
+        {
+            try { ModuleBar.Parse((JsonObject)JsonNode.Parse(json)!); return ""; }
+            catch (FormatException e) { return e.Message; }
+        }
+        static string MenuError(string json)
+        {
+            try { ModuleMenu.Parse((JsonObject)JsonNode.Parse(json)!); return ""; }
+            catch (FormatException e) { return e.Message; }
+        }
+        var bar = ModuleBar.Parse((JsonObject)JsonNode.Parse("""{"visible": true, "text": "Tailnet\nready\u202E", "tone": "ok", "actions": [{"id": "login", "label": "Sign in", "primary": true}, {"id": "refresh", "label": "Refresh", "enabled": false}]}""")!);
+        Check(bar.Visible && bar.Text == "Tailnet ready" && bar.Tone == "ok" && bar.Actions.Count == 2 && bar.Actions[0] is { Id: "login", Primary: true, Enabled: true } && bar.Actions[1] is { Id: "refresh", Enabled: false }, "ui-bar: valid bar");
+        Check(!ModuleBar.Parse((JsonObject)JsonNode.Parse("""{"visible": false}""")!).Visible, "ui-bar: hidden bar");
+        Check(!ModuleBar.Parse((JsonObject)JsonNode.Parse("""{"visible": true}""")!).Visible, "ui-bar: empty bar hides");
+        Check(BarError("""{"tone": "neon", "text": "x"}""") != "" && BarError("""{"actions": [{"id": "a", "label": "1"}, {"id": "b", "label": "2"}, {"id": "c", "label": "3"}, {"id": "d", "label": "4"}]}""") != "" &&
+              BarError("""{"actions": [{"id": "bad id", "label": "x"}]}""") != "" && BarError("""{"actions": [{"id": "a", "label": "1"}, {"id": "a", "label": "2"}]}""") != "", "ui-bar: bad args rejected");
+        var menu = ModuleMenu.Parse((JsonObject)JsonNode.Parse("""{"tray": [{"id": "login", "label": "Sign in\nnow", "checked": true}], "peer": [{"id": "info", "label": "Node info", "enabled": false}]}""")!);
+        Check(menu.Tray.Count == 1 && menu.Tray[0] is { Id: "login", Label: "Sign in now", Checked: true, Enabled: true } &&
+              menu.Peer.Count == 1 && menu.Peer[0] is { Id: "info", Label: "Node info", Checked: false, Enabled: false }, "ui-menu: valid menus");
+        Check(MenuError("""{"tray": [{"id": "1", "label": "a"}, {"id": "2", "label": "b"}, {"id": "3", "label": "c"}, {"id": "4", "label": "d"}]}""") != "" &&
+              MenuError("""{"peer": [{"id": "a", "label": ""}]}""") != "", "ui-menu: bad args rejected");
+        string? uiV2Err = null;
+        try { PluginManifest.Parse(v2Json.Replace("notify", "ui-bar")); } catch (FormatException ex) { uiV2Err = ex.Message; }
+        Check(uiV2Err is not null && uiV2Err.Contains("api 3"), "ui-bar: requires api 3");
+        var v3UiManifest = PluginManifest.Parse("""{"api":3,"id":"com.example.uibar","name":"UI Bar","version":"1.0.0","kind":"integration","minNekodrop":"3.2.0","entry":{"type":"exe","program":"uibar.exe"},"permissions":["ui-bar","ui-menu"]}""");
+        var eUi = new PluginBridgeEngine(v3UiManifest, Path.GetTempPath());
+        int uiCalls = 0;
+        eUi.Call += (_, name, _, _) => { if (name is "set_bar" or "set_menu") uiCalls++; };
+        eUi.TestIncoming(new JsonObject { ["call"] = "set_bar", ["seq"] = 1, ["tone"] = "bad", ["text"] = "x" });
+        eUi.TestIncoming(new JsonObject { ["call"] = "set_bar", ["seq"] = 2, ["text"] = "Ready", ["actions"] = new JsonArray(new JsonObject { ["id"] = "go", ["label"] = "Go" }) });
+        eUi.TestIncoming(new JsonObject { ["call"] = "set_menu", ["seq"] = 3, ["tray"] = new JsonArray(new JsonObject { ["id"] = "login", ["label"] = "Login" }) });
+        Check(uiCalls == 2 && PluginPermissions.Optional.Contains(PluginPermissions.UiBar) && PluginPermissions.Optional.Contains(PluginPermissions.UiMenu), "ui-bar & ui-menu: authorized calls pass and are optional");
+        Check(eUi.TestOutgoing(new JsonObject { ["do"] = "ui_action", ["source"] = "peer", ["id"] = "info", ["peer"] = "plugin:com.example.uibar:node1" }) is { } outUi &&
+              (string?)outUi["peer"] == "node1" && (string?)outUi["id"] == "info", "ui_action: peer id is unwrapped");
 
         // Bluetooth advertisements: built from hex, Apple's refused, what is heard reads back.
         static string? Advert(string json)
@@ -405,6 +503,99 @@ internal static class PluginSelfTest
         if (File.Exists(sample))
             try { Check(PluginManifest.Parse(File.ReadAllText(sample)).Id == "org.nekodrop.sample.folder-drop", "sample plugin id"); }
             catch (FormatException ex) { Check(false, "sample plugin: " + ex.Message); }
+
+        // api 3 (NPP-User v3): integration kind, capabilities, dynamic-network, service-state, send-urls, radio-yield.
+        var v3Json = """
+        {
+          "api": 3,
+          "id": "org.example.v3",
+          "name": "V3 Bridge",
+          "version": "1.0.0",
+          "kind": "integration",
+          "category": "integration",
+          "entry": { "type": "exe", "program": "bridge.exe" },
+          "permissions": ["send-files", "send-urls", "service-state", "network-events"],
+          "capabilities": ["send-urls", "dynamic-network", "radio-yield"]
+        }
+        """;
+        var v3 = PluginManifest.Parse(v3Json);
+        Check(v3.Api == 3 && v3.Kind == "integration" && v3.Has(PluginPermissions.ServiceState) &&
+              v3.Has(PluginPermissions.SendUrls) && v3.Has(PluginPermissions.NetworkEvents) &&
+              v3.HasCapability(PluginCapabilities.DynamicNetwork) && v3.HasCapability(PluginCapabilities.RadioYield),
+              "api 3 manifest parses integration kind, permissions, and capabilities");
+        Check(Rejects(v3Json.Replace("\"api\": 3", "\"api\": 2")), "api 2 rejects integration kind / v3 fields");
+        Check(Rejects(v2Json.Replace("\"notify\"", "\"service-state\"")), "api 2 rejects v3-only permissions");
+        Check(Rejects(v2Json.Replace("\"kind\"", "\"capabilities\": [\"radio-yield\"], \"kind\"")), "api 2 rejects capabilities");
+        Check(Rejects(v3Json.Replace("\"radio-yield\"", "\"teleport\"")), "api 3 rejects unknown capability");
+
+        var v3Workers = new List<FakeWorker>();
+        (string, int)? v3Lan = null;
+        using (var ev3 = new PluginBridgeEngine(v3, Path.GetTempPath())
+        {
+            TestLauncherProvider = () => ("test", []),
+            TestAddressProvider = () => v3Lan,
+            TestWorkerFactory = (_, _) => { var w = new FakeWorker(); v3Workers.Add(w); return w; },
+        })
+        {
+            var settings = new Settings();
+            ev3.Apply(settings);
+            Check(v3Workers.Count == 1, "api 3 integration plugin runs without LAN");
+            v3Lan = ("192.168.1.5", 24);
+            ev3.Apply(settings);
+            v3Lan = ("10.0.0.7", 16);
+            ev3.Apply(settings);
+            Check(v3Workers.Count == 1 && !v3Workers[0].HasExited &&
+                  v3Workers[0].Lines.Any(l => l.Contains("\"do\":\"network\"") && l.Contains("\"address\":\"10.0.0.7\"") && l.Contains("\"prefix\":16")),
+                  "api 3 dynamic-network pushes in-place update without restarting worker");
+
+            // service-state must sanitize sensitive Wi-Fi fields (known/networks/ssid).
+            ev3.NotifyServiceState(new JsonObject
+            {
+                ["radio"] = "on",
+                ["mode"] = "concurrent",
+                ["effectiveMode"] = "concurrent",
+                ["channel"] = 149,
+                ["wifi"] = "connected",
+                ["stationTapId"] = "{11111111-2222-3333-4444-555555555555}",
+                ["ssid"] = "TopSecretWiFi",
+                ["known"] = new JsonArray("HomeNet"),
+                ["networks"] = new JsonArray(new JsonObject { ["ssid"] = "CorpWiFi" }),
+            });
+            var stateLine = v3Workers[0].Lines.LastOrDefault(l => l.Contains("\"do\":\"service_state\""));
+            Check(stateLine is not null && stateLine.Contains("\"stationTapId\":\"{11111111-2222-3333-4444-555555555555}\"") &&
+                  stateLine.Contains("\"channel\":149") &&
+                  !stateLine.Contains("TopSecretWiFi") && !stateLine.Contains("HomeNet") && !stateLine.Contains("CorpWiFi"),
+                  "api 3 service_state forwards safe fields and strips SSIDs/known networks");
+
+            // send-urls unwraps peer id and sets ProtocolSpec.SendsUrls.
+            Check(ev3.Spec().SendsUrls, "api 3 send-urls sets ProtocolSpec.SendsUrls");
+            ev3.SendUrls("tx9", "plugin:org.example.v3:peer1", ["https://example.org/a"]);
+            Check(v3Workers[0].Lines.Any(l => l.Contains("\"do\":\"send_urls\"") && l.Contains("\"peer\":\"peer1\"") && l.Contains("https://example.org/a")),
+                  "api 3 send_urls command emitted with unwrapped peer id");
+
+            // radio-yield push.
+            ev3.SetRadioYield(true);
+            Check(v3Workers[0].Lines.Any(l => l.Contains("\"do\":\"radio_yield\"") && l.Contains("\"on\":true")),
+                  "api 3 radio_yield pushed to worker");
+        }
+
+        // api 2 plugin without service-state or radio-yield receives neither.
+        var v2Workers = new List<FakeWorker>();
+        using (var ev2Run = new PluginBridgeEngine(v2, Path.GetTempPath())
+        {
+            TestLauncherProvider = () => ("test", []),
+            TestAddressProvider = () => ("192.168.1.9", 24),
+            TestWorkerFactory = (_, _) => { var w = new FakeWorker(); v2Workers.Add(w); return w; },
+        })
+        {
+            ev2Run.Apply(new Settings());
+            ev2Run.NotifyServiceState(new JsonObject { ["radio"] = "on", ["channel"] = 6 });
+            ev2Run.SetRadioYield(true);
+            Check(v2Workers.Count == 1 && !v2Workers[0].Lines.Any(l => l.Contains("service_state") || l.Contains("radio_yield")),
+                  "api 2 plugin receives neither service_state nor radio_yield");
+            Check(!ev2Run.Spec().SendsUrls, "api 2 plugin without send-urls has SendsUrls=false");
+        }
+
         Console.WriteLine(fails == 0 ? "plugin selftest: ok" : $"plugin selftest: {fails} failed");
         return fails == 0 ? 0 : 1;
     }

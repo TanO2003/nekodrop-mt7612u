@@ -17,7 +17,7 @@
 
 | 模块 | 作用 | 加装后还要做什么 |
 |---|---|---|
-| 互传联盟 | 和 OPPO、一加、真我等安卓手机互传 | 在 设置 → 互传与中继 打开开关 |
+| OPPO 互传 | 和 OPPO、一加、真我手机互传 | 在 设置 → 互传与中继 打开开关 |
 | 小米互传 | 和小米、红米手机互传 | 打开开关，并在 设置 → 账号 登录小米账号 |
 | Quick Share | 和带快速分享的安卓手机互传 | 打开开关 |
 | 华为分享 | 和华为、鸿蒙设备互传 | 打开开关 |
@@ -53,7 +53,7 @@
 
 ### 第三方模块能做什么
 
-第三方模块运行在 Windows 沙盒（AppContainer）里，只能使用它申请的权限。安装前 nekodrop 会列出这些权限和要开放的端口，例如访问本地网络、访问互联网、发送或接收文件、显示通知、弹出窗口、打开网址、读写剪贴板文字、使用蓝牙、切换 Wi-Fi、连接这台电脑上的其他程序。装好以后，也可以在「设置 → 插件」里逐项关掉不想给的权限。
+第三方模块运行在 Windows 沙盒（AppContainer）里，只能使用它申请的权限。安装前 nekodrop 会列出这些权限和要开放的端口，例如访问本地网络、访问互联网、发送或接收文件、接收网页链接、显示通知、弹出窗口、打开网址、读写剪贴板文字、使用蓝牙、切换 Wi-Fi、连接这台电脑上的其他程序，以及（api 3 模块）读取服务状态与网络变化。装好以后，也可以在「设置 → 插件」里逐项关掉不想给的可选权限。
 
 没有申请的权限就用不了。它也不能随意读你的文件，只能访问自己的文件夹、接收文件时的保存目录、你为它选的文件夹，以及你正在用它发送的文件。模块设置里的密码等内容由 Windows 加密保存。
 
@@ -72,5 +72,6 @@
 ## 自己做一个
 
 - 做模块：[模块制作指南](https://github.com/zheznanohana/nekodrop/blob/main/docs/MODULE-GUIDE.md)（中英双语，从示例开始），完整规范见 [PLUGINS.md](https://github.com/zheznanohana/nekodrop/blob/main/docs/PLUGINS.md)。
+- **商店模块格式要求（v3.0.8 起）**：官方商店接受 `"api": 2` 或 `"api": 3` 清单（`api 3` 需 `"minNekodrop": "3.0.0"` 及以上，额外支持 `integration` 类型、`capabilities` 及 `service-state` / `send-urls` / `network-events` 权限）。nekodrop 不再自带 Python 运行环境，模块入口**必须是独立的 `.exe` 可执行文件**；旧版基于 Python 脚本的第三方模块不会加载，商店也不再接受，商店页会给出相应提示（[#460](https://github.com/zheznanohana/nekodrop/issues/460)）。
 - 做主题：[THEMES.md](https://github.com/zheznanohana/nekodrop/blob/main/docs/THEMES.md)。
-- 投稿模块：在 设置 → 商店 点 **上传到商店…**，会打开 GitHub 提交页面，维护者审核通过后上架。
+- 投稿到商店：在 设置 → 商店 点 **上传到商店…** 打开 GitHub 提交页面，或直接向 [nekodrop-store](https://github.com/zheznanohana/nekodrop-store) 提 PR（编译好的 `.exe` 模块推荐用 `mappings/<id>.json` 映射到自己仓库的 Release，并附上源码地址以便审核）；维护者审核通过后上架。

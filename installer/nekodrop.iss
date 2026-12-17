@@ -1,10 +1,9 @@
 ; nekodrop setup (Inno Setup 6). Built by scripts\build-installer.ps1 from build\stage.
 ; One exe installs everything: the client and service (self-contained, no .NET
-; needed), the user-mode radio, awdld + Wintun, the AirDrop engine with its own
-; Python, the register-proxy driver, TAP-Windows, firewall rules and the service.
-#ifndef AppVersion
-#define AppVersion "2.8.8"
-#endif
+; needed), the user-mode radios, awdld + Wintun, the native Rust AirDrop engine
+; (nekodrop-airdrop.exe), native Rust protocol workers, the register-proxy
+; driver, TAP-Windows, firewall rules and the service.
+#define AppVersion "3.3.4"
 
 [Setup]
 AppId={{6C1F2E7A-4B8E-4E57-9C61-5E2B1D0A9F31}
@@ -17,7 +16,11 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
+#ifdef WpfRollback
+OutputBaseFilename=rollback-wpf-{#AppVersion}-setup
+#else
 OutputBaseFilename=nekodrop-{#AppVersion}-setup
+#endif
 OutputDir=..\build
 SolidCompression=yes
 WizardStyle=modern
@@ -92,10 +95,14 @@ uk.ClashEgress=Стежити за Wi-Fi nekodrop у клієнтах Clash (д�
 uk.ServiceDisabled=nekodrop оновлено. AirDrop призупинено, бо його службу Windows вимкнено.%n%nЩоб знову користуватися ним, установіть для служби nekodrop AirDrop тип запуску «Автоматично» і запустіть її в «Службах» Windows.
 
 [Tasks]
-Name: "desktop"; Description: "{cm:Desktop}"; Flags: unchecked
+Name: "desktop"; Description: "{cm:Desktop}"
 
 [Files]
+#ifdef WpfRollback
+Source: "..\build\stage-wpf\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdirs ignoreversion deleteafterinstall
+#else
 Source: "..\build\stage\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdirs ignoreversion deleteafterinstall
+#endif
 
 [Icons]
 ; The AppUserModelID lets Windows show nekodrop's notifications under its own name.
@@ -103,9 +110,7 @@ Source: "..\build\stage\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdi
 Name: "{autoprograms}\nekodrop\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"
 Name: "{autodesktop}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"; Tasks: desktop
 ; One-click rollback: gives the Wi-Fi card back to Intel's driver (restore.ps1).
-#ifndef UsbOnly
 Name: "{autoprograms}\nekodrop\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
-#endif
 ; Diagnostic report for bug reports: logs and system details, redacted (report.ps1).
 Name: "{autoprograms}\nekodrop\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
 
@@ -114,6 +119,9 @@ Name: "{autoprograms}\nekodrop\nekodrop - diagnostic report"; Filename: "{app}\r
 Type: files; Name: "{autoprograms}\nekodrop.lnk"
 Type: files; Name: "{autoprograms}\nekodrop - restore Windows Wi-Fi.lnk"
 Type: files; Name: "{autoprograms}\nekodrop - diagnostic report.lnk"
+; 2.5 and 2.6 also put these two there (#481); the plugin store replaced them.
+Type: files; Name: "{autoprograms}\nekodrop - enable Clash TUN switching.lnk"
+Type: files; Name: "{autoprograms}\nekodrop - disable Clash TUN switching.lnk"
 
 [Run]
 ; Started as the signed-in user: the first start registers the Explorer

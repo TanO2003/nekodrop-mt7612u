@@ -9,11 +9,11 @@
 | **稳定版**（GitHub 上标为 Latest） | 经过一段时间验证、锁定下来的版本。当前是哪一版，看 [最新稳定版](https://github.com/zheznanohana/nekodrop/releases/latest) | 只想好好用、不想折腾的人 |
 | **预览版**（GitHub 上标为 Pre-release） | 修复一出就构建发布，包含最新的修复和新功能，也可能带来新问题 | 遇到了某个 bug、等着它被修好的人；愿意帮忙测试的人 |
 
-很多问题的修复会先出现在预览版里。如果 issue 里开发者说“某个版本修好了”，而那一版还是预览版，你就需要接收预览版才能拿到。这个百科里写的“v2.7.x 起”也是一样：比当前稳定版新的，就要用预览版。
+很多问题的修复会先出现在预览版里。如果 issue 里开发者说“某个版本修好了”，而那一版还是预览版，你就需要接收预览版才能拿到。这个百科里写的“v3.1.x 起”也是一样：比当前稳定版新的，就要用预览版。
 
 每个版本改了什么，见 [更新日志](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)，每一节标题后面写着 Stable / 稳定版 或 Preview / 预览版。
 
-GitHub Releases 页面只滚动保留最新的几个预览版和稳定版，更早的版本仍可以在 Git 标签里找到。
+GitHub Releases 页面保留最新的 5 个非稳定版（预览版 / 测试版），稳定版从 v2.8.0 起都会保留（已撤回的除外）；更早的版本仍可以在 Git 标签里找到。
 
 ## 怎么选
 
@@ -29,7 +29,7 @@ GitHub Releases 页面只滚动保留最新的几个预览版和稳定版，更�
 ## 自动更新是怎么工作的
 
 - nekodrop 启动约一分钟后检查一次 GitHub 上有没有新版本，之后每 6 小时检查一次。会使用 Windows 系统代理；`api.github.com` 不可用或被限流时，会改用 GitHub 网页通道。
-- 发现新版本会弹通知，标题类似「发现新版本 v2.7.x（正式版）」或「（预览版）」。
+- 发现新版本会弹通知，标题类似「发现新版本 v3.1.x（正式版）」或「（预览版）」。
 - 点 **更新**：下载安装包（显示下载速率）→ 核对 GitHub 公布的 SHA-256 → 运行安装程序（Windows 会请求管理员权限）。
 - **不会在你不知情时自己安装。** 点「以后」就不会装。
 - 更新期间 AirDrop 会重启一会儿，不需要先卸载旧版。
@@ -42,4 +42,4 @@ GitHub Releases 页面只滚动保留最新的几个预览版和稳定版，更�
 
 ## 安装包签名
 
-发布版安装程序由 [SignPath Foundation](https://signpath.org) 签名，目前用的是测试证书，正式证书到位后切换。在那之前 Windows SmartScreen 仍可能提示，点「更多信息 → 仍要运行」即可。所有二进制都由开源仓库构建。
+发布版安装程序由 [SignPath Foundation](https://signpath.org) 签名，目前用的是测试证书，正式证书到位后切换。在那之前 Windows SmartScreen 仍可能提示，点「更多信息 → 仍要运行」即可。所有二进制都由开源仓库构建。详见[代码签名政策](https://github.com/zheznanohana/nekodrop/blob/main/docs/CODE-SIGNING.md)。

@@ -12,7 +12,7 @@ namespace NekoDrop;
 /// </summary>
 static class UpdateSourceSelfTest
 {
-    const string Url = "https://github.com/" + Updater.UpdateRepository + "/releases/download/v9.9.9/nekodrop-9.9.9-setup.exe";
+    const string Url = "https://github.com/zheznanohana/nekodrop/releases/download/v9.9.9/nekodrop-9.9.9-setup.exe";
     static readonly string M1 = Updater.Mirrors[0] + Url;
     static readonly string M2 = Updater.Mirrors[1] + Url;
 
@@ -61,12 +61,10 @@ static class UpdateSourceSelfTest
         // The preview fallback reads releases.atom; a release note with a raw 0x0C
         // (form feed) makes it invalid XML, so the feed is cleaned before parsing.
         Check("control characters are stripped", Updater.StripInvalidXmlChars("a\u000Cb\u0000c\td\ne") == "abc\td\ne");
-        const string dirtyAtom = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><link href=\"" +
-            Updater.ReleasesPage + "/tag/v9.9.9\"/></entry><content>bad \u000C char</content></feed>";
+        const string dirtyAtom = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><link href=\"https://github.com/zheznanohana/nekodrop/releases/tag/v9.9.9\"/></entry><content>bad \u000C char</content></feed>";
         var (_, atomTag, _) = Updater.BestTagFromAtom(dirtyAtom);
         Check("dirty atom still yields its tag", atomTag == "v9.9.9");
-        const string path = "/" + Updater.UpdateRepository + "/releases/tag/";
-        const string tagPage = "<a href=\"" + path + "v9.9.9\">x</a><a href=\"" + path + "v1.0.0\">";
+        const string tagPage = "<a href=\"/zheznanohana/nekodrop/releases/tag/v9.9.9\">x</a><a href=\"/zheznanohana/nekodrop/releases/tag/v1.0.0\">";
         var (_, pageTag, _) = Updater.BestTagFromPage(tagPage);
         Check("releases page yields the newest tag", pageTag == "v9.9.9");
 

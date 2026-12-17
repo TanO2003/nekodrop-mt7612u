@@ -19,20 +19,22 @@ AirDrop is a direct wireless link between the PC and the iPhone, with no router 
 
 | Feature | Switch in Settings | Peers | App on the peer? | Status |
 |---|---|---|---|---|
-| Android Share (Mutual Transmission Alliance, MTA) | Enable Android Share (same-LAN bidirectional) | Tested: OPPO / OnePlus / realme; vivo / Honor untested | No | Experimental |
-| Xiaomi Share | Enable Xiaomi HyperOS Share | Xiaomi, Redmi, HyperOS / MIUI | Phone: no; PC: one Xiaomi account sign-in | Experimental; PC → phone verified with 12S Ultra and 17 Pro Max; phone → PC verified with 17 Pro Max |
+| OPPO Share | Enable OPPO Share (same network) | OPPO, OnePlus, realme | No | Experimental |
+| Xiaomi Share | Enable Xiaomi HyperOS Share | Xiaomi, Redmi, HyperOS / MIUI | Phone: no; PC: one Xiaomi account sign-in | Experimental; two-way transfers verified with 12S Ultra and 17 Pro Max |
 | Google Quick Share | Enable Quick Share (same network) | Pixel, Samsung and other Android phones with Quick Share built in | No | Experimental |
 | Huawei Share | Enable Huawei Share (same network) | Huawei and HarmonyOS phones and tablets | No | Experimental, **not yet tested with a Huawei device on Windows** |
 | LocalSend | Enable LocalSend (same network) | Android, iPhone, Mac, Windows, Linux | Yes, [LocalSend](https://localsend.org/) | Experimental |
 
-## Android Share (MTA)
+## OPPO Share
+
+Before v3.1.8 this module was called Android Share / Mutual Transmission Alliance. Only the name changed: your switch, default devices and relay rules are kept.
 
 - **Receiving**: turn the switch on and keep the PC's Bluetooth on. OPPO / OnePlus / realme phones see this PC directly in the system share sheet (under your Windows computer name). **The computer name needs at least 8 characters**, or the phone cannot find it: OPPO Share takes the first 7 as an ID and shows the name from the 8th on ([#389](https://github.com/zheznanohana/nekodrop/issues/389)).
-- **Sending**: turn on Share / O+ Connect on the phone, then click it on nekodrop's radar or list.
+- **Sending**: turn on Share / O+ Connect on the phone, then click it on nekodrop's radar or list. Since v3.1.11, failed sends retry automatically and clearly say whether Bluetooth couldn't reach the phone or the phone's Share wasn't ready, instead of a bare `0x8000000B` ([#491](https://github.com/zheznanohana/nekodrop/issues/491)).
 - Discovery uses **Bluetooth**; files go over the LAN.
 - **Speed note**: in Concurrent mode Android → PC is fast; PC → Android can be only about 2 MB/s on some routers. For big files, switch to On demand, or get online through Ethernet or a second network card.
-- **A brand isn't found?** Settings → Sharing & relay has **Scan & export BLE diagnostics…**: turn on Share on the phone, scan for about 8 seconds, and the exported report has device names and Bluetooth MAC addresses removed. Attach it to a new [issue](https://github.com/zheznanohana/nekodrop/issues) to help add that brand.
-- Phones that only speak the older protocol (v1) can send to the PC, but can't receive from it yet.
+- **Phone not found?** Settings → Sharing & relay has **Scan & export BLE diagnostics…**: turn on Share on the phone, scan for about 8 seconds, and the exported report has device names and Bluetooth MAC addresses removed. Attach it to a new [issue](https://github.com/zheznanohana/nekodrop/issues) so we can look into it.
+- It is not the same protocol as the Mutual Transmission Alliance (v1) that other brands use, which nekodrop does not support yet.
 - Uses TCP 38771–38779 and UDP 38772–38780.
 
 ## Google Quick Share
@@ -51,7 +53,7 @@ AirDrop is a direct wireless link between the PC and the iPhone, with no router 
 - Installing Xiaomi Share from Plugins enables the module automatically. If no Xiaomi account is signed in, NekoDrop opens the login guide once; cancelling it does not make later launches prompt again.
 - Keep the phone and PC on the same Wi-Fi / LAN and leave the built-in Xiaomi Share enabled. NekoDrop then discovers the phone over mDNS; send from the radar or **Send to Xiaomi phone…**. If the phone isn't found, make sure you have v2.7.4 or later ([#310](https://github.com/zheznanohana/nekodrop/issues/310)).
 - **PC → phone**: sent directly and encrypted, with no need for Xiaomi PC Manager or ADB. Verified with Xiaomi 12S Ultra and 17 Pro Max.
-- **Phone → PC**: on the same LAN, long-press the file in the phone's file manager → **Send** → **My laptop**. The first account sign-in registers separate sender and LAN-receiver identities, so no QR is needed for normal transfers. Verified on a Xiaomi 17 Pro Max; a file appears in the save folder only once it has arrived complete and been checked. Keep **Phone → PC QR receive…** as a compatibility fallback for legacy protocols or a missing receiver identity. HyperOS normally labels this PC category as “My laptop” rather than showing its custom computer name.
+- **Phone → PC**: on the same LAN, long-press the file in the phone's file manager → **Send** → **My laptop**. The first account sign-in registers separate sender and LAN-receiver identities, so no QR is needed for normal transfers. Verified on Xiaomi 12S Ultra and 17 Pro Max; a file appears in the save folder only once it has arrived complete and been checked (v3.1.11 restored full bidirectional transfers on the Rust engine, including videos and 16 MiB chunks for large files, and updated local-subnet firewall rules for the new receiver program, [#487](https://github.com/zheznanohana/nekodrop/issues/487)). Keep **Phone → PC QR receive…** as a compatibility fallback for legacy protocols or a missing receiver identity. HyperOS normally labels this PC category as “My laptop” rather than showing its custom computer name.
 - nekodrop doesn't read the Wi-Fi password saved on the PC. To include the network in the QR code, type it in that window; the password isn't saved.
 - Native Lyra transfers use mDNS and dynamic UDP/TCP ports; legacy QR receiving uses TCP 38181–38200. The installer maintains local-subnet-only firewall rules.
 - **Performance acceptance baseline**: with the same file and network, NekoDrop's steady-state data throughput must not be lower than official Xiaomi sharing. On the test Xiaomi 17 Pro Max over 1 Gbps Ethernet with a 256 MiB file, official sharing measured about 60.41 MB/s; NekoDrop's data phase measured about 95.5–110.2 MB/s, with matching SHA-256 on the phone and PC.
@@ -74,10 +76,10 @@ AirDrop is a direct wireless link between the PC and the iPhone, with no router 
 
 Add **Relay between protocols** in **Settings → Plugins** first. Then, in **Settings → Sharing & relay → Relay: pass files on by rule**, turn relay on and add rules that say "whose files go on to which device". For example: photos a OnePlus phone sends to the PC go straight on to your iPhone.
 
-- Any mix of iPhone, Android (Android Share) and LocalSend devices; **Add both ways** adds a rule in each direction.
+- Any mix of iPhone, OPPO Share and LocalSend devices; **Add both ways** adds a rule in each direction.
 - One destination per source. Only the sources in rules are accepted and passed on automatically; anyone else's files are received as usual.
 - If the destination isn't around, the files stay on the PC. "Also keep a local copy on this PC when relaying" decides whether a copy stays after a successful relay.
-- AirDrop and Android Share devices are matched by device name (re-add a phone after renaming it); LocalSend devices by certificate fingerprint.
+- AirDrop and OPPO Share devices are matched by device name (re-add a phone after renaming it); LocalSend devices by certificate fingerprint.
 - Quick Share, Xiaomi Share and Huawei Share devices can't be used in rules yet.
 
 ## Firewall and ports

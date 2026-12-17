@@ -11,13 +11,13 @@
     "en": "A sample share protocol: sending copies files into a folder, and files put in another folder arrive as requests. Start from it to write your own plugin.",
     "zh": "示例协议：发送就是把文件复制到一个文件夹，放进另一个文件夹的文件会作为接收请求出现。可以从它开始写自己的插件。"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "kind": "transport",
   "category": "tool",
-  "minNekodrop": "2.7.4",
+  "minNekodrop": "3.0.5",
   "entry": {
-    "type": "python",
-    "script": "bridge.py"
+    "type": "exe",
+    "program": "folder-drop.exe"
   },
   "permissions": [
     "send-files",

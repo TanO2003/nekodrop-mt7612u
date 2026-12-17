@@ -18,6 +18,9 @@ public sealed record RelayEnd(string Protocol, string Key, string Name)
 
     public string Serialize() => $"{Protocol}\n{Key}\n{Name}";
 
+    public static bool Supports(string protocol) =>
+        protocol is AirDrop or Mta or LocalSend or Xiaomi || protocol == XiaomiLyraShareEngine.ProtocolName;
+
     public static RelayEnd? Parse(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
@@ -54,13 +57,6 @@ public sealed record RelayEnd(string Protocol, string Key, string Name)
     };
 }
 
-/// <summary>A relay rule as stored in Settings.RelayRules (two RelayEnd.Serialize strings).</summary>
-public sealed class RelayRuleData
-{
-    public string From { get; set; } = "";
-    public string To { get; set; } = "";
-}
-
 /// <summary>"Files from From go on to To."</summary>
 public sealed record RelayRule(RelayEnd From, RelayEnd To)
 {
@@ -75,7 +71,8 @@ public static class Relay
 {
     /// <summary>
     /// The files to pass on: every received file once (history may group a still with its
-    /// video), except links. A HEIC the user has converted goes on as its JPG.
+    /// video), except link shortcuts. Always send .txt files intact, even when the UI offers link actions.
+    /// A HEIC the user has converted goes on as its JPG.
     /// <c>Temp</c> is what a relay that keeps no local copy deletes: those files and the HEIC originals.
     /// </summary>
     internal static (List<string> Files, List<string> Temp) FilesToForward(
@@ -83,7 +80,8 @@ public static class Relay
     {
         var received = names.Select(name => Path.Combine(folder, name))
                             .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .Where(path => string.IsNullOrEmpty(TransferHistory.TryReadUrlFile(path)))
+                            .Where(path => path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ||
+                                           string.IsNullOrEmpty(TransferHistory.TryReadUrlFile(path)))
                             .ToList();
         var files = received.Select(path => convertedHeic.GetValueOrDefault(path, path)).ToList();
         return (files, files.Union(received, StringComparer.OrdinalIgnoreCase).ToList());
@@ -116,14 +114,16 @@ public static class Relay
         return false;
     }
 
-    /// <summary>Why this rule cannot work right now ("" when it can): an end's protocol is off.</summary>
+    /// <summary>Why this rule cannot work right now ("" when it can).</summary>
     public static string Blocker(RelayRule rule, Settings s)
     {
         if (rule.From.Same(rule.To)) return L.T("relay.samePair");
+        if (rule.From.Protocol == RelayEnd.LocalSend) return L.T("relay.localSendSource");
         foreach (var end in new[] { rule.From, rule.To })
         {
             if (end.Protocol == RelayEnd.Mta && !s.MtaOn) return L.F("relay.needMta", end.Name);
             if (end.Protocol == RelayEnd.LocalSend && !s.LocalSendOn) return L.F("relay.needLocalSend", end.Name);
+            if (end.Protocol == RelayEnd.Xiaomi && !s.XiaomiShareOn) return L.F("def.protoOff", end.Name, RelayEnd.ProtocolLabel(end.Protocol));
             if (end.Protocol == RelayEnd.AirDrop && !s.Discoverable) return L.F("relay.needAirDrop", end.Name);
         }
         return "";

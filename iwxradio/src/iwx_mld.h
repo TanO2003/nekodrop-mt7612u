@@ -192,7 +192,7 @@ struct iwx_he_pkt_ext_v2 {
 
 /* First of the AWDL peers' station entries on the listener's link (0 and 1
  * are taken by the monitor station and the AP beside the listener). */
-#define IWX_BZ_PEER_STA_ID                              2u
+#define IWX_BZ_PEER_STA_ID                              4u
 
 /* STA_CMD_API_S_VER_1 (96 bytes) */
 struct iwx_sta_cfg_cmd_v1 {
@@ -362,6 +362,52 @@ struct iwx_scd_queue_cfg_cmd {
     } __packed modify;
   } __packed u;
 } __packed;
+
+/* TLC_MNG_CONFIG_CMD_API_S_VER_6 (iwlwifi fw/api/rs.h: struct iwl_tlc_config_cmd).
+ * What current MLD firmware advertises: the station is named by a station mask
+ * plus the phy id, not by a single station id (version 6 renamed the first
+ * fields; the rest is the version 5 tail). The BE211's own firmware answers
+ * cmd_version 6 for this command -- sending a version 5 body to it is not
+ * understood and the firmware asserts (2026-12-13 09:16:12, UMAC
+ * ADVANCED_SYSASSERT, 2 s after the command). */
+struct iwx_tlc_config_cmd_v6 {
+  uint32_t sta_mask;
+  uint32_t phy_id;
+  uint8_t max_ch_width;
+  uint8_t mode;
+  uint8_t chains;
+  uint8_t sgi_ch_width_supp;
+  uint16_t flags;
+  uint16_t non_ht_rates;
+  uint32_t ht_rates[IWX_TLC_NSS_MAX][IWX_TLC_MCS_PER_BW_NUM_V4];
+  uint16_t max_mpdu_len;
+  uint16_t max_tx_op;
+} __packed; /* TLC_MNG_CONFIG_CMD_API_S_VER_6 */
+
+/* TLC_MNG_CONFIG_CMD_API_S_VER_5 (iwlwifi fw/api/rs.h: struct iwl_tlc_config_cmd).
+ * Version 4 keeps the same layout except that ht_rates is 16-bit there; the
+ * firmware's own rate control for a station is this table, and iwlwifi sends it
+ * for every station it transmits to (iwl_mld_config_tlc_link). tlc.c picks the
+ * version the firmware advertises: v5, else v4. */
+struct iwx_tlc_config_cmd_v5 {
+  uint8_t sta_id;
+  uint8_t reserved1[3];
+  uint8_t max_ch_width;
+  uint8_t mode;
+  uint8_t chains;
+  uint8_t sgi_ch_width_supp;
+  uint16_t flags;
+  uint16_t non_ht_rates;
+  uint32_t ht_rates[IWX_TLC_NSS_MAX][IWX_TLC_MCS_PER_BW_NUM_V4];
+  uint16_t max_mpdu_len;
+  uint16_t max_tx_op;
+} __packed; /* TLC_MNG_CONFIG_CMD_API_S_VER_5 */
+
+/* A wrong layout here goes straight to the firmware's rate manager: the
+ * version 6 command is 44 bytes, version 5 40, version 4 (16-bit rates) 28. */
+static_assert(sizeof(iwx_tlc_config_cmd_v6) == 44, "TLC_MNG_CONFIG_CMD_API_S_VER_6 is 44 bytes");
+static_assert(sizeof(iwx_tlc_config_cmd_v5) == 40, "TLC_MNG_CONFIG_CMD_API_S_VER_5 is 40 bytes");
+static_assert(sizeof(iwx_tlc_config_cmd_v4) == 28, "TLC_MNG_CONFIG_CMD_API_S_VER_4 is 28 bytes");
 
 /* enum iwl_sec_key_flags */
 #define IWX_SEC_KEY_FLAG_CIPHER_MASK                    0x07u

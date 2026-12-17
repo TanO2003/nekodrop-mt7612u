@@ -14,6 +14,13 @@ namespace NekoDrop;
 
 public sealed partial class App
 {
+    internal static bool ShouldAutoAcceptOffer(string mode, bool localSend, bool untrustedName, bool trusted,
+        bool waits, bool hasRelay, bool isContact, bool remembered)
+    {
+        if (localSend) return mode == "everyone";
+        return (!untrustedName || trusted) &&
+               (!waits || hasRelay || mode == "everyone" || mode == "contacts" && (isContact || trusted) || remembered);
+    }
 
     /* How long a peer that is no longer being seen stays on the list, greyed out:
      * - the panel is closed: the hold, so reopening it shows the last list;
@@ -57,6 +64,7 @@ public sealed partial class App
         Model.Mode = (string?)o["mode"] ?? "";
         Model.ModeChanging = (bool?)o["modeChanging"] ?? false;
         Model.Channel = (int?)o["channel"] ?? 0;
+        Model.RadioDeaf = (bool?)o["deaf"] ?? false;
         Model.Ssid = WifiPortal.ConnectedSsid(o);
         Model.Air = card == "" && stateMode != "off" ? "no_adapter" : radio switch
         {
@@ -82,6 +90,7 @@ public sealed partial class App
         Model.ModeNotice = radio == "error" || fallback != "" || wifi.StartsWith("unsupported") || wifi == "failed"
             ? Model.Detail : mode == "concurrent" && stateMode == "ondemand" ? L.T("mode.effectiveOnDemand") : "";
         _quickModes?.Observe(Model.Mode);
+        Protocols.NotifyServiceState(o);
         RefreshTrayStatus();
     }
 
@@ -90,6 +99,7 @@ public sealed partial class App
     {
         "tkip-group" => L.T("wifi.unsupported.tkipGroup"),
         "24ghz-only" => L.T("wifi.unsupported.24ghzOnly"),
+        "enterprise" => L.T("wifi.unsupported.enterprise"),
         "no-ccmp" => L.T("wifi.unsupported.tkip"),
         "wep-or-wpa" => L.T("wifi.unsupported.wep"),
         _ => code,
@@ -187,15 +197,14 @@ public sealed partial class App
                                QuickShareEngine.IsPeer(id) ? QuickShareEngine.Protocol : HuaweiShareEngine.IsPeer(id) ? HuaweiShareEngine.Protocol : "airdrop");
                 var address = (string?)o["address"] ?? (protocol == "airdrop" ? id : "");
                 if (d is null) Model.Devices.Add(d = new Device { Id = id });
+                d.AirDropTargetId = protocol == "airdrop" ? (string?)o["targetId"] : null;
                 if (!string.IsNullOrEmpty(address)) d.Address = address;
                 d.Name = (string?)o["name"] ?? L.T("dev.apple");
                 d.Model = (string?)o["model"] ?? "";
-                if (d.Stale)
-                {
-                    d.ClearStale();
-                    if (d.Status == L.T("dev.staleWaiting")) d.Status = L.T("dev.ready");
-                }
+                var idle = d.Status == d.IdleStatus;
+                d.ClearStale();
                 d.Protocol = protocol;
+                if (idle) d.Status = d.IdleStatus;
                 // An ask may have arrived while this peer was not on the radar:
                 // move that placeholder's request here instead of showing it twice.
                 DeviceRoster.Adopt(Model.Devices, d);
@@ -210,6 +219,11 @@ public sealed partial class App
                  * Mark it stale and let SweepStale decide: a browse that is running drops it
                  * after a few seconds unless a "peer" event brought it back, and a browse
                  * that stopped keeps the entry for the next time the panel opens. */
+                if ((bool?)o["superseded"] == true && !gone.Busy && gone.Ask is null)
+                {
+                    Model.Devices.Remove(gone);
+                    break;
+                }
                 gone.MarkStale();
                 if (!gone.Busy && gone.Ask is null) gone.Status = L.T("dev.staleWaiting");
                 break;
@@ -217,15 +231,13 @@ public sealed partial class App
             {
                 Service.Touch();
                 var isQuickShare = QuickShareEngine.IsRequest(id);
-                /* LAN bridges (Quick Share, Huawei Share): names are self-asserted,
-                   so never auto-accepted, remembered or relayed by name. */
-                var isBridge = Protocols.IsUntrustedRequest(id);
+                // A self-reported name cannot authorize acceptance or a relay.
+                var untrustedName = Protocols.IsUntrustedRequest(id);
                 // Xiaomi Lyra verifies both peers with the same Xiaomi account
                 // certificate before it publishes a file offer. Its display name
                 // is still self-asserted, but the authenticated channel is strong
                 // enough for the user's global auto-accept choice.
                 var trusted = XiaomiLyraShareEngine.IsRequest(id) && (bool?)o["trusted"] == true;
-                var canAutoAccept = !isBridge || trusted;
                 var sender = (string?)o["sender"] ?? L.T("dev.someone");
                 var model = (string?)o["model"] ?? "";
                 var files = o["files"] as JsonArray;
@@ -245,7 +257,7 @@ public sealed partial class App
                 if (!string.IsNullOrEmpty(preview)) _askIcon[id] = preview;
                 var key = $"{sender}|{model}";
                 // Remembered for Settings > Always accept from > Add (#45).
-                if (!isBridge && Settings.RecentSenders.FirstOrDefault() != key)
+                if (!untrustedName && Settings.RecentSenders.FirstOrDefault() != key)
                 {
                     Settings.RecentSenders.Remove(key);
                     Settings.RecentSenders.Insert(0, key);
@@ -253,18 +265,14 @@ public sealed partial class App
                     Settings.Save();
                 }
                 /* Relay: only the two chosen devices; anyone else is a normal receive. */
-                var relayTo = isBridge ? null : Relay.TargetFor(WorkingRelayRules, Relay.ProtocolOf(id), (string?)o["peer"], sender);
+                var relayTo = untrustedName ? null : Relay.TargetFor(WorkingRelayRules, Relay.ProtocolOf(id), (string?)o["peer"], sender);
                 if (relayTo is not null)
                 {
                     _relayTo[id] = relayTo;
                     EngineLog($"relay: a rule sends {sender}'s files on to {relayTo.Label}");
                 }
-                var autoAccept = canAutoAccept && (!waits ||
-                                 relayTo is not null ||
-                                 Settings.AutoAcceptMode == "everyone" ||
-                                 (Settings.AutoAcceptMode == "contacts" &&
-                                  (isContact || trusted)) ||
-                                 Settings.AlwaysAccept.Contains(key));
+                var autoAccept = ShouldAutoAcceptOffer(Settings.AutoAcceptMode, LocalSendEngine.IsRequest(id),
+                    untrustedName, trusted, waits, relayTo is not null, isContact, Settings.AlwaysAccept.Contains(key));
                 var peerId = (string?)o["peer"];
                 var r = new Request
                 {
@@ -293,10 +301,11 @@ public sealed partial class App
                 else
                 {
                     if (Settings.FinderLook) ShowFinder();
-                    Shell.AskToast(
-                        id, sender, what, preview,
-                        allowAlways: !isBridge,
-                        protocol: RequestProtocolName(id));
+                    if (!HasForegroundTransferWindow)
+                        Shell.AskToast(
+                            id, sender, what, preview,
+                            allowAlways: !untrustedName,
+                            protocol: RequestProtocolName(id));
                 }
                 break;
             }
@@ -379,7 +388,8 @@ public sealed partial class App
                                                         string.Equals(Path.GetFileNameWithoutExtension(m), stem, StringComparison.OrdinalIgnoreCase));
                     if (mov is not null && pairedMovies.Add(mov)) livePairs[n] = mov;
                 }
-                _ = HandleStoredAsync(id, from, folder, names, livePairs, pairedMovies, askIcon, hadRelay ? relayEnd : null);
+                var wireTimes = FileTimestamps.ParseStoredEventTimes(o["times"] as JsonObject);
+                _ = HandleStoredAsync(id, from, folder, names, livePairs, pairedMovies, askIcon, hadRelay ? relayEnd : null, wireTimes);
                 break;
             }
             case "lost":
@@ -403,7 +413,8 @@ public sealed partial class App
                         Status = cancelled ? "cancelled" : "failed",
                         Error = cancelled ? "" : reason,
                     });
-                    if (!cancelled) Shell.DoneToast(id, L.F("done.lost", lost.Sender), reason, null);
+                    if (!cancelled && !HasForegroundTransferWindow)
+                        Shell.DoneToast(id, L.F("done.lost", lost.Sender), reason, null);
                     if (_sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
                 }
                 break;
@@ -465,7 +476,7 @@ public sealed partial class App
                                 if (d.State != shownState) return;
                                 d.State = "";
                                 d.Progress = 0;
-                                d.Status = L.T(d.Stale ? "dev.staleWaiting" : "dev.ready");
+                                d.Status = d.IdleStatus;
                             }));
                         }
                     }
@@ -498,24 +509,29 @@ public sealed partial class App
                                     catch (Exception) { }
                                 }
                             }
-                            Shell.DoneToast(
-                                id,
-                                partial ? L.T("send.partialTitle") : L.F("mta.relay.doneTitle", relay.FromName, targetName),
-                                keepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
-                                keepLocal ? Settings.SaveFolder : null);
+                            if (!HasForegroundTransferWindow)
+                                Shell.DoneToast(
+                                    id,
+                                    partial ? L.T("send.partialTitle") : L.F("mta.relay.doneTitle", relay.FromName, targetName),
+                                    keepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
+                                    keepLocal ? Settings.SaveFolder : null);
                         }
                         else
                         {
                             var why = failureDetail.Length > 0 ? failureDetail : L.T(state == "declined" ? "send.declined" : "send.failed");
-                            Shell.DoneToast(
-                                id,
-                                L.F("mta.relay.failedTitle", relay.FromName),
-                                L.F("mta.relay.keptLocal", why),
-                                Settings.SaveFolder);
+                            if (!HasForegroundTransferWindow)
+                                Shell.DoneToast(
+                                    id,
+                                    L.F("mta.relay.failedTitle", relay.FromName),
+                                    L.F("mta.relay.keptLocal", why),
+                                    Settings.SaveFolder);
                         }
                     }
                     else if (sent)
-                        Shell.DoneToast(id, partial ? L.T("send.partialTitle") : L.F("done.sent", targetName), summary, null);
+                    {
+                        if (!ShowsSendResult(info.DeviceId))
+                            Shell.DoneToast(id, partial ? L.T("send.partialTitle") : L.F("done.sent", targetName), summary, null);
+                    }
                     else if (state == "failed")
                     {
                         // A path can become a folder, or vanish, after the
@@ -523,7 +539,7 @@ public sealed partial class App
                         // package being opened): explain it the same way.
                         if (SendRules.FromEngine(reason, info.Files) is { } problem)
                             ShowSendError(problem);
-                        else
+                        else if (!ShowsSendResult(info.DeviceId))
                             Shell.DoneToast(id, L.T("send.failedTitle"), failureDetail, null);
                     }
                 }

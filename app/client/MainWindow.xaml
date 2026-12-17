@@ -183,17 +183,20 @@
       </Grid>
     </Popup>
 
-    <!-- A newer version -->
-    <Border x:Name="UpdateBar" Grid.Row="1" Background="{DynamicResource AccentSubtle}" BorderBrush="{DynamicResource Frame}"
-            BorderThickness="0,0,0,1" Padding="16,8" Visibility="Collapsed">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button Style="{DynamicResource WinPrimary}" Content="{local:T update.now}" Click="UpdateNow_Click" Padding="10,5"/>
-          <Button Style="{DynamicResource WinButton}" Content="{local:T update.later}" Click="UpdateLater_Click" Padding="8,5" Margin="6,0,0,0"/>
-        </StackPanel>
-        <TextBlock x:Name="UpdateText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      </DockPanel>
-    </Border>
+    <!-- A newer version + plugin interactive bars -->
+    <StackPanel Grid.Row="1">
+      <Border x:Name="UpdateBar" Background="{DynamicResource AccentSubtle}" BorderBrush="{DynamicResource Frame}"
+              BorderThickness="0,0,0,1" Padding="16,8" Visibility="Collapsed">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button Style="{DynamicResource WinPrimary}" Content="{local:T update.now}" Click="UpdateNow_Click" Padding="10,5"/>
+            <Button Style="{DynamicResource WinButton}" Content="{local:T update.later}" Click="UpdateLater_Click" Padding="8,5" Margin="6,0,0,0"/>
+          </StackPanel>
+          <TextBlock x:Name="UpdateText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+      </Border>
+      <StackPanel x:Name="PluginBarsHost" Visibility="Collapsed"/>
+    </StackPanel>
 
     <!-- Content -->
     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">

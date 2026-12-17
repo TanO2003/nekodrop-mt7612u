@@ -4,6 +4,8 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using NekoDrop.Contracts;
 
 namespace NekoDrop.Service;
 
@@ -16,19 +18,77 @@ namespace NekoDrop.Service;
 /// </summary>
 public sealed class ControlPipe(Supervisor sup)
 {
-    const string Name = "nekodrop";
-    readonly List<StreamWriter> _clients = [];
+    const string Name = ServiceProtocol.ControlPipeName;
+    readonly List<PipeClient> _clients = [];
+    readonly HashSet<PipeClient> _logClients = [];
+
+    sealed class PipeClient
+    {
+        readonly StreamWriter _writer;
+        readonly Channel<string> _outgoing = Channel.CreateBounded<string>(new BoundedChannelOptions(256)
+        {
+            SingleReader = true,
+            FullMode = BoundedChannelFullMode.DropOldest,
+        });
+        readonly Task _pump;
+
+        public PipeClient(NamedPipeServerStream pipe, CancellationToken ct)
+        {
+            _writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
+            _pump = Task.Run(() => WriteLoopAsync(ct));
+        }
+
+        public void Enqueue(string json) => _outgoing.Writer.TryWrite(json);
+        public void Enqueue(JsonObject o) => Enqueue(o.ToJsonString());
+
+        public async Task CompleteAsync()
+        {
+            _outgoing.Writer.TryComplete();
+            try { await _pump.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (Exception) { }
+        }
+
+        async Task WriteLoopAsync(CancellationToken ct)
+        {
+            try
+            {
+                await foreach (var json in _outgoing.Reader.ReadAllAsync(ct))
+                {
+                    // The deadline covers the write too: a client that stops reading
+                    // has its pipe closed instead of wedging broadcasts.
+                    using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    writeTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    await _writer.WriteLineAsync(json.AsMemory(), writeTimeout.Token);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { _writer.BaseStream.Dispose(); } catch (Exception) { }
+            }
+            catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException) { }
+        }
+    }
 
     public async Task Run(CancellationToken ct)
     {
-        sup.Changed += Broadcast;
-        sup.Log += line => Broadcast(new JsonObject { ["event"] = "log", ["line"] = line });
-        while (!ct.IsCancellationRequested)
+        Action<JsonObject> onChanged = o => Broadcast(o, logsOnly: false);
+        Action<string> onLog = BroadcastLog;
+        sup.Changed += onChanged;
+        sup.Log += onLog;
+        try
         {
-            var server = Create();
-            try { await server.WaitForConnectionAsync(ct); }
-            catch (OperationCanceledException) { server.Dispose(); break; }
-            _ = Task.Run(() => ServeAndRelease(server, ct), ct);
+            while (!ct.IsCancellationRequested)
+            {
+                var server = Create();
+                try { await server.WaitForConnectionAsync(ct); }
+                catch (OperationCanceledException) { server.Dispose(); break; }
+                _ = Task.Run(() => ServeAndRelease(server, ct), ct);
+            }
+        }
+        finally
+        {
+            sup.Changed -= onChanged;
+            sup.Log -= onLog;
         }
     }
 
@@ -53,13 +113,13 @@ public sealed class ControlPipe(Supervisor sup)
 
     async Task Serve(NamedPipeServerStream pipe, CancellationToken ct)
     {
-        using var _ = pipe;
+        using var ownedPipe = pipe;
         var reader = new StreamReader(pipe, Encoding.UTF8);
-        var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
-        lock (_clients) _clients.Add(writer);
+        var client = new PipeClient(pipe, ct);
+        lock (_clients) _clients.Add(client);
         try
         {
-            await Send(writer, sup.Snapshot());
+            client.Enqueue(sup.Snapshot());
             while (!ct.IsCancellationRequested)
             {
                 var line = await reader.ReadLineAsync(ct);
@@ -69,17 +129,20 @@ public sealed class ControlPipe(Supervisor sup)
                 catch (System.Text.Json.JsonException) { continue; }
                 switch ((string?)cmd?["do"])
                 {
-                    case "status": await Send(writer, sup.Snapshot()); break;
-                    case "client-open": sup.ClientOpened(); break;
+                    case "status": client.Enqueue(sup.Snapshot()); break;
+                    case "client-open":
+                        lock (_clients) _logClients.Add(client);
+                        sup.ClientOpened();
+                        break;
                     case "client-quit":
                         sup.ClientQuit();
-                        await Send(writer, new JsonObject { ["event"] = "client-quit" });
+                        client.Enqueue(new JsonObject { ["event"] = "client-quit" });
                         break;
                     case "wake": sup.Wake(retry: (bool?)cmd?["retry"] == true, fromBle: (bool?)cmd?["fromBle"] == true); break;
                     case "panel-visible": sup.SetPanelVisible(pipe, (bool?)cmd?["on"] == true); break;
                     case "touch": sup.Touch(); break;
                     case "transfer-done": sup.TransferDone(); break;
-                    case "stop": sup.Stop("asked by the client", giveBack: true); break;
+                    case "stop": _ = Task.Run(() => sup.Stop("asked by the client", giveBack: true)); break;
                     case "mode":
                         if (Enum.TryParse<NetMode>((string?)cmd?["mode"], true, out var m)) sup.SetMode(m);
                         break;
@@ -98,21 +161,18 @@ public sealed class ControlPipe(Supervisor sup)
                     {
                         // For the manual choice: the PCI network controllers and the models a card can be run as.
                         var candidates = new JsonArray();
+                        foreach (var c in Card.Candidates())
+                            candidates.Add(new JsonObject { ["hw"] = c.HardwareId, ["name"] = c.Name, ["recognized"] = c.Recognized });
                         var models = new JsonArray();
-                        if (!sup.UsesUsbOnly)
-                        {
-                            foreach (var c in Card.Candidates())
-                                candidates.Add(new JsonObject { ["hw"] = c.HardwareId, ["name"] = c.Name, ["recognized"] = c.Recognized });
-                            foreach (var model in CardCatalog.ManualModels)
-                                models.Add(new JsonObject { ["key"] = model.Key, ["name"] = model.Name, ["vendor"] = model.VendorId });
-                        }
-                        await Send(writer, new JsonObject { ["event"] = "cards", ["candidates"] = candidates, ["models"] = models });
+                        foreach (var model in CardCatalog.ManualModels)
+                            models.Add(new JsonObject { ["key"] = model.Key, ["name"] = model.Name, ["vendor"] = model.VendorId });
+                        client.Enqueue(new JsonObject { ["event"] = "cards", ["candidates"] = candidates, ["models"] = models });
                         break;
                     }
                     case "card-manual":
                     {
                         var why = sup.SetManualCard((string?)cmd?["hw"] ?? "", (string?)cmd?["model"] ?? "");
-                        await Send(writer, new JsonObject { ["event"] = "card-manual", ["error"] = why });
+                        client.Enqueue(new JsonObject { ["event"] = "card-manual", ["error"] = why });
                         break;
                     }
                     case "wifi-scan": sup.WifiScan((string?)cmd?["ssid"]); break;
@@ -120,7 +180,7 @@ public sealed class ControlPipe(Supervisor sup)
                     {
                         var why = sup.WifiConnect((string?)cmd?["ssid"] ?? "", (string?)cmd?["password"],
                                                   (bool?)cmd?["auto"], (bool?)cmd?["hidden"] ?? false);
-                        await Send(writer, new JsonObject { ["event"] = "wifi-connect", ["ssid"] = (string?)cmd?["ssid"], ["error"] = why });
+                        client.Enqueue(new JsonObject { ["event"] = "wifi-connect", ["ssid"] = (string?)cmd?["ssid"], ["error"] = why });
                         break;
                     }
                     case "wifi-disconnect": sup.WifiDisconnect(); break;
@@ -131,33 +191,39 @@ public sealed class ControlPipe(Supervisor sup)
         }
         catch (IOException) { }
         catch (OperationCanceledException) { }
-        finally { lock (_clients) _clients.Remove(writer); }
+        finally
+        {
+            lock (_clients)
+            {
+                _clients.Remove(client);
+                _logClients.Remove(client);
+            }
+            await client.CompleteAsync();
+        }
     }
 
-    /// <summary>One write at a time per client: a broadcast and a reply used to
-    /// overlap on the same StreamWriter, which throws (Codex review #34).</summary>
-    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StreamWriter, SemaphoreSlim> WriteLocks = new();
-
-    static async Task Send(StreamWriter w, JsonObject o)
+    void BroadcastLog(string line)
     {
-        var gate = WriteLocks.GetValue(w, _ => new SemaphoreSlim(1, 1));
-        // A client that stops reading is not waited for forever.
-        if (!await gate.WaitAsync(TimeSpan.FromSeconds(5))) return;
-        // The deadline covers the write too (round 2 #16): a client that stops
-        // reading has its pipe closed instead of holding the lock.
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try { await w.WriteLineAsync(o.ToJsonString().AsMemory(), cts.Token); }
-        catch (OperationCanceledException) { try { w.BaseStream.Dispose(); } catch (Exception) { } }
-        catch (IOException) { }
-        catch (ObjectDisposedException) { }
-        catch (InvalidOperationException) { }
-        finally { gate.Release(); }
+        PipeClient[] targets;
+        lock (_clients)
+        {
+            if (_logClients.Count == 0) return;
+            targets = [.. _logClients];
+        }
+        var json = new JsonObject { ["event"] = "log", ["line"] = line }.ToJsonString();
+        foreach (var c in targets) c.Enqueue(json);
     }
 
-    void Broadcast(JsonObject o)
+    void Broadcast(JsonObject o, bool logsOnly = false)
     {
-        StreamWriter[] all;
-        lock (_clients) all = [.. _clients];
-        foreach (var w in all) _ = Send(w, (JsonObject)o.DeepClone());
+        PipeClient[] all;
+        lock (_clients)
+        {
+            var src = logsOnly ? (ICollection<PipeClient>)_logClients : _clients;
+            if (src.Count == 0) return;
+            all = [.. src];
+        }
+        var json = o.ToJsonString();
+        foreach (var c in all) c.Enqueue(json);
     }
 }

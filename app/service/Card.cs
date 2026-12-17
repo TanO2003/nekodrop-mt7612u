@@ -11,17 +11,18 @@ public sealed class CardBindException(string message, Exception inner) : Excepti
 
 /// <summary>
 /// Which driver owns the Wi-Fi card. Taking it binds the register-proxy driver
-/// (what devcon's "update" does: UpdateDriverForPlugAndPlayDevices with
-/// INSTALLFLAG_FORCE, since the vendor's driver ranks higher); giving it back
-/// binds the vendor's own INF the same way, so no package is ever deleted.
-/// Which cards, and their proxy and driver names, come from CardCatalog.
+/// (WinUSB on a USB adapter), which is what devcon's "update" does:
+/// UpdateDriverForPlugAndPlayDevices with INSTALLFLAG_FORCE, since the vendor's
+/// driver ranks higher; giving it back binds the vendor's own INF the same way,
+/// so no package is ever deleted. Which cards, and their proxy and driver names,
+/// come from CardCatalog.
 /// </summary>
 public static class Card
 {
     /// <summary>
-    /// The PCI device IDs of the cards the service takes, without the vendor.
-    /// Kept for callers of the earlier list; new code uses CardCatalog, where a
-    /// device ID is only meaningful with its vendor ID.
+    /// The device IDs (PCI DEV, USB PID) of the cards the service takes, without
+    /// the vendor. Kept for callers of the earlier list; new code uses
+    /// CardCatalog, where a device ID is only meaningful with its bus and vendor ID.
     /// </summary>
     public static readonly string[] DeviceIds = CardCatalog.ActiveProfiles.Select(p => p.DeviceId).ToArray();
 
@@ -82,8 +83,17 @@ public static class Card
             .FirstOrDefault() ?? "";
     }
 
-    /// <summary>The user's manual choice (Settings, "Wi-Fi card"): a PCI hardware ID and a CardCatalog.ManualModels key.</summary>
+    /// <summary>The user's manual choice (Settings, "Wi-Fi card"): a PCI or USB hardware ID and a CardCatalog.ManualModels key.</summary>
     public static (string HardwareId, string Model) Manual { get; set; } = ("", "");
+
+    /// <summary>The bus trees a card can be found in: PCI (register proxy) and USB (WinUSB).</summary>
+    static readonly string[] BusEnumerators = [CardCatalog.PciBus, CardCatalog.UsbBus];
+
+    /// <summary>
+    /// A composite USB device's interface child ("USB\VID_..&amp;PID_..&amp;MI_00"), not the
+    /// device node a driver for the whole adapter binds to.
+    /// </summary>
+    static bool UsbInterfaceChild(string instanceId) => instanceId.Contains("&MI_", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The card to drive: a card the catalog recognizes by its ID first; when
@@ -93,30 +103,105 @@ public static class Card
     {
         Info? manual = null;
         var (manualHw, manualModel) = Manual;
-        var set = SetupDiGetClassDevsW(IntPtr.Zero, "PCI", IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
-        if (set == new IntPtr(-1)) return null;
+        foreach (var bus in BusEnumerators)
+        {
+            var set = SetupDiGetClassDevsW(IntPtr.Zero, bus, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+            if (set == new IntPtr(-1)) continue;
+            try
+            {
+                var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+                for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref data); i++)
+                {
+                    var id = InstanceId(set, ref data);
+                    if (instanceId is not null && !id.Equals(instanceId, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (UsbInterfaceChild(id)) continue;
+                    // Only active profiles: cards listed for diagnostics only are never taken.
+                    var profile = CardCatalog.MatchActive(id);
+                    if (profile is null && manual is null && manualHw.Length > 0 &&
+                        id.StartsWith(manualHw, StringComparison.OrdinalIgnoreCase) &&
+                        (id.Length == manualHw.Length || id[manualHw.Length] is '&' or '\\'))
+                    {
+                        if (CardCatalog.ManualProfile(id, manualModel) is { } mp) manual = Describe(set, ref data, id, mp);
+                        continue;
+                    }
+                    if (profile is null) continue;
+                    return Describe(set, ref data, id, profile);
+                }
+            }
+            finally { SetupDiDestroyDeviceInfoList(set); }
+        }
+        return manual;
+    }
+
+    /// <summary>
+    /// A Realtek USB adapter power-cycled while taken by WinUSB comes back in
+    /// "driver CD" mode (USB\VID_0BDA&amp;PID_1A2B): no vendor driver is left to
+    /// switch it to the Wi-Fi function, so Find sees no card. Eject the virtual
+    /// CD (usb_modeswitch's StandardEject for 0bda:1a2b) to switch the firmware
+    /// back. Targets only the RTK Driver Storage volume, never another CD, and
+    /// only runs when no supported card was found. Returns true once a card appears.
+    /// </summary>
+    public static bool SwitchRealtekCdMode()
+    {
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            if (drive.DriveType != DriveType.CDRom) continue;
+            var letter = drive.Name[..2];
+            if (!IsRtkDriverStorage(letter)) continue;
+            EjectVolume(letter);
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (Find() is not null) return true;
+                Thread.Sleep(500);
+            }
+            return Find() is not null;
+        }
+        return false;
+    }
+
+    static IntPtr OpenVolume(string letter, uint access)
+        => CreateFileW(@"\\.\" + letter, access, 0x3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+
+    /// <summary>The CD is the Realtek driver storage (vendor "RTK", product "Driver Storage").</summary>
+    static bool IsRtkDriverStorage(string letter)
+    {
+        var h = OpenVolume(letter, 0x80000000);
+        if (h == new IntPtr(-1)) return false;
         try
         {
-            var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
-            for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref data); i++)
-            {
-                var id = InstanceId(set, ref data);
-                if (instanceId is not null && !id.Equals(instanceId, StringComparison.OrdinalIgnoreCase)) continue;
-                // Only active profiles: cards listed for diagnostics only are never taken.
-                var profile = CardCatalog.MatchActive(id);
-                if (profile is null && manual is null && manualHw.Length > 0 &&
-                    id.StartsWith(manualHw, StringComparison.OrdinalIgnoreCase) &&
-                    (id.Length == manualHw.Length || id[manualHw.Length] is '&' or '\\'))
-                {
-                    if (CardCatalog.ManualProfile(id, manualModel) is { } mp) manual = Describe(set, ref data, id, mp);
-                    continue;
-                }
-                if (profile is null) continue;
-                return Describe(set, ref data, id, profile);
-            }
+            var query = new byte[8]; // StorageDeviceProperty, PropertyStandardQuery
+            var buf = new byte[1024];
+            if (!DeviceIoControl(h, 0x2D1400, query, (uint)query.Length, buf, (uint)buf.Length, out _, IntPtr.Zero))
+                return false;
+            var vendor = DescriptorString(buf, BitConverter.ToUInt32(buf, 12));
+            var product = DescriptorString(buf, BitConverter.ToUInt32(buf, 16));
+            return vendor.Contains("RTK", StringComparison.OrdinalIgnoreCase) &&
+                   product.Contains("Driver Storage", StringComparison.OrdinalIgnoreCase);
         }
-        finally { SetupDiDestroyDeviceInfoList(set); }
-        return manual;
+        finally { CloseHandle(h); }
+    }
+
+    static string DescriptorString(byte[] buf, uint offset)
+    {
+        if (offset == 0 || offset >= buf.Length) return "";
+        var end = (int)offset;
+        while (end < buf.Length && buf[end] != 0) end++;
+        return Encoding.ASCII.GetString(buf, (int)offset, end - (int)offset);
+    }
+
+    /// <summary>Lock, dismount, then eject: a bare eject stalls while the volume is mounted.</summary>
+    static void EjectVolume(string letter)
+    {
+        var h = OpenVolume(letter, 0xC0000000);
+        if (h == new IntPtr(-1)) return;
+        try
+        {
+            DeviceIoControl(h, 0x90018, null, 0, null, 0, out _, IntPtr.Zero); // FSCTL_LOCK_VOLUME
+            DeviceIoControl(h, 0x90020, null, 0, null, 0, out _, IntPtr.Zero); // FSCTL_DISMOUNT_VOLUME
+            DeviceIoControl(h, 0x2D4808, null, 0, null, 0, out _, IntPtr.Zero); // IOCTL_STORAGE_EJECT_MEDIA
+        }
+        finally { CloseHandle(h); }
     }
 
     static Info Describe(IntPtr set, ref SP_DEVINFO_DATA data, string id, AdapterProfile profile)
@@ -129,42 +214,47 @@ public static class Card
                         hasStatus && (status & DN_STARTED) != 0);
     }
 
-    /// <summary>A PCI device that may be a Wi-Fi card, for the manual choice.</summary>
-    /// <param name="HardwareId">"PCI\VEN_xxxx&amp;DEV_yyyy"</param>
+    /// <summary>A PCI or USB device that may be a Wi-Fi card, for the manual choice.</summary>
+    /// <param name="HardwareId">"PCI\VEN_xxxx&amp;DEV_yyyy" or "USB\VID_xxxx&amp;PID_yyyy"</param>
     /// <param name="Recognized">the catalog takes it by its ID</param>
     public sealed record Candidate(string HardwareId, string Name, bool Recognized);
 
     static readonly Guid NetClass = new("4d36e972-e325-11ce-bfc1-08002be10318");
 
     /// <summary>
-    /// PCI network controllers (class Net, the proxy's class, or no driver at
-    /// all) from vendors with a nekodrop backend, for Settings' card list.
+    /// Network controllers on PCI and USB (class Net, nekodrop's own class, or no
+    /// driver at all) from vendors with a nekodrop backend, for Settings' card list.
     /// </summary>
     public static IReadOnlyList<Candidate> Candidates()
     {
         var list = new List<Candidate>();
-        var vendors = CardCatalog.ManualModels.Select(m => m.VendorId).ToHashSet();
-        var set = SetupDiGetClassDevsW(IntPtr.Zero, "PCI", IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
-        if (set == new IntPtr(-1)) return list;
-        try
+        foreach (var bus in BusEnumerators)
         {
-            var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
-            for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref data); i++)
+            // A bus only offers the vendors that have a manual model for it.
+            var vendors = CardCatalog.ManualModels.Where(m => m.Bus == bus).Select(m => m.VendorId).ToHashSet();
+            var set = SetupDiGetClassDevsW(IntPtr.Zero, bus, IntPtr.Zero, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+            if (set == new IntPtr(-1)) continue;
+            try
             {
-                var id = InstanceId(set, ref data);
-                if (!CardCatalog.TryParsePciId(id, out var v, out var d) || !vendors.Contains(v)) continue;
-                var recognized = CardCatalog.MatchActive(id) is not null;
-                var className = RegistryProperty(set, ref data, SPDRP_CLASS);
-                // Network adapters, the proxy's own class, or a card with no driver yet;
-                // never the vendors' Ethernet chips' audio, USB or bridge functions.
-                if (!recognized && data.ClassGuid != NetClass && data.ClassGuid != Guid.Empty &&
-                    !className.Equals("WinAwdlRadio", StringComparison.OrdinalIgnoreCase)) continue;
-                var name = RegistryProperty(set, ref data, SPDRP_FRIENDLYNAME);
-                if (name.Length == 0) name = RegistryProperty(set, ref data, SPDRP_DEVICEDESC);
-                list.Add(new Candidate($"PCI\\VEN_{v}&DEV_{d}", name, recognized));
+                var data = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVINFO_DATA>() };
+                for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref data); i++)
+                {
+                    var id = InstanceId(set, ref data);
+                    if (UsbInterfaceChild(id)) continue;
+                    if (!CardCatalog.TryParseBusId(id, out var b, out var v, out var d) || !vendors.Contains(v)) continue;
+                    var recognized = CardCatalog.MatchActive(id) is not null;
+                    var className = RegistryProperty(set, ref data, SPDRP_CLASS);
+                    // Network adapters, nekodrop's own class, or a card with no driver yet;
+                    // never the vendors' Ethernet chips' audio, USB or bridge functions.
+                    if (!recognized && data.ClassGuid != NetClass && data.ClassGuid != Guid.Empty &&
+                        !className.Equals("WinAwdlRadio", StringComparison.OrdinalIgnoreCase)) continue;
+                    var name = RegistryProperty(set, ref data, SPDRP_FRIENDLYNAME);
+                    if (name.Length == 0) name = RegistryProperty(set, ref data, SPDRP_DEVICEDESC);
+                    list.Add(new Candidate(CardCatalog.HardwareIdOf(b, v, d), name, recognized));
+                }
             }
+            finally { SetupDiDestroyDeviceInfoList(set); }
         }
-        finally { SetupDiDestroyDeviceInfoList(set); }
         return list;
     }
 
@@ -181,18 +271,20 @@ public static class Card
         TakenByProxy(card) || string.Equals(card.Provider, card.Profile.ProxyProvider, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The card is bound to nekodrop-wlan.sys: Windows' Wi-Fi and AWDL on one
-    /// driver. Only for cards that driver supports (all the Intel ones).
+    /// Bound to nekodrop's own proxy specifically. WinUSB is a generic service
+    /// shared by libwdi/Zadig and other WinUSB devices, so for a USB card the
+    /// service name alone does not prove the card is ours: the proxy INF's
+    /// Provider must match too, or TakeCard would skip binding our INF over a
+    /// foreign WinUSB. PCI keeps the service-name test (unchanged).
     /// </summary>
-    public static bool ByKernelDriver(Info card) =>
-        card.Profile.Capabilities.SupportsKernelDriver &&
-        string.Equals(card.Service, "nekodrop-wlan", StringComparison.OrdinalIgnoreCase);
-
+    public static bool TakenByOurProxy(Info card) =>
+        TakenByProxy(card) && (card.Profile.Bus != CardCatalog.UsbBus ||
+            string.Equals(card.Provider, card.Profile.ProxyProvider, StringComparison.OrdinalIgnoreCase));
     internal static bool VendorDriverStarted(Info? card, string instanceId, string inf) =>
         card is { Started: true, Problem: 0, Service.Length: > 0, InfPath.Length: > 0 } &&
         card.InstanceId.Equals(instanceId, StringComparison.OrdinalIgnoreCase) &&
         Path.GetFileName(card.InfPath).Equals(Path.GetFileName(inf), StringComparison.OrdinalIgnoreCase) &&
-        !BoundToProxy(card) && !ByKernelDriver(card);
+        !BoundToProxy(card);
 
     static readonly CardBindings Bindings = new();
     internal static Task? PendingBind(string hardwareId) => Bindings.Pending(hardwareId);
@@ -275,7 +367,7 @@ public static class Card
             : "";
     }
 
-    /// <summary>The current Windows network interface of this PCI instance after the vendor driver binds.</summary>
+    /// <summary>The current Windows network interface of this PnP instance after the vendor driver binds.</summary>
     public static Guid? NetworkInterfaceId(string instanceId) => DriverInfo(instanceId).InterfaceId;
 
     static (string Inf, string Provider, Guid? InterfaceId) DriverInfo(string instanceId)
@@ -315,4 +407,11 @@ public static class Card
     [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool UpdateDriverForPlugAndPlayDevicesW(IntPtr hwnd, string hardwareId, string infPath,
         uint flags, out bool reboot);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(IntPtr h, uint code, byte[]? inBuf, uint inSize, byte[]? outBuf, uint outSize, out uint returned, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
 }

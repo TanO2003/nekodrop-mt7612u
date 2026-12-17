@@ -44,14 +44,12 @@
 #include "sta_yield.h"
 #include "awdl_schedule.h"
 #include "iwx.h"
+#include "wifi_scan_policy.h"
 #include "wifi_sta.h"
 #include "pipe_server.h"
-#include "kdev.h"
 #include "radio_backend.h"
 
 #include <optional>
-#include <type_traits>
-#include <map>
 #include "radio_link.h"
 
 /* allow_peer_channel: NEKODROP_PIN_CHANNEL=<n> keeps the service on channel n
@@ -100,9 +98,6 @@ struct Options {
   /* Test mode: serve the pipe without touching the card, and report what the
    * client sends. Checks the radio link against awdld with no hardware. */
   bool no_card = false;
-  /* --kernel: the card runs nekodrop-wlan.sys (Windows keeps its Wi-Fi);
-   * AWDL goes through the driver's NekodropAwdl interface. */
-  bool kernel = false;
   /* --pcap FILE: every received frame, with radiotap, for Wireshark. */
   std::string pcap;
   /* --tx-window N (experimental "faster sending"): AWDL unicast frames kept in
@@ -174,7 +169,6 @@ bool parse_options(int argc, char **argv, Options &o) {
     } else if (a == "--data-rate") o.fixed_rate = parse_rate(value(), o.data_rate);
     else if (a == "--verbose") o.dev.verbose = true;
     else if (a == "--no-card") o.no_card = true;
-    else if (a == "--kernel") o.kernel = true;
     else if (a == "--pcap") o.pcap = value();
     else if (a == "--sta-config") o.sta_config = value();
     else if (a == "--retries" || a == "--capture") value();
@@ -355,9 +349,19 @@ struct Request {
 
 class Mailbox {
 public:
+  Mailbox() : _wake(CreateEventA(nullptr, FALSE, FALSE, nullptr)) {}
+  ~Mailbox() {
+    if (_wake) CloseHandle(_wake);
+  }
+  Mailbox(const Mailbox &) = delete;
+  Mailbox &operator=(const Mailbox &) = delete;
+
   void push(Request r) {
-    std::lock_guard<std::mutex> l(_m);
-    _q.push_back(std::move(r));
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _q.push_back(std::move(r));
+    }
+    if (_wake) SetEvent(_wake);
   }
   bool pop(Request &r) {
     std::lock_guard<std::mutex> l(_m);
@@ -370,10 +374,12 @@ public:
     std::lock_guard<std::mutex> l(_m);
     return _q.size();
   }
+  HANDLE wake_event() const { return _wake; }
 
 private:
   std::mutex _m;
   std::deque<Request> _q;
+  HANDLE _wake = nullptr;
 };
 
 } // namespace
@@ -477,8 +483,7 @@ int main(int argc, char **argv) {
       return;
     }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    /* The same AWDL engine on either backend: the user-mode hardware layer,
-     * or the kernel driver's listener (--kernel). */
+    /* Run the AWDL engine on the user-mode Intel hardware backend. */
     const auto run = [&](auto &dev) {
     /* What this backend can do (radio_backend.h), instead of asking whether
      * it is IwxDevice: every call outside the core listener sits under
@@ -520,7 +525,6 @@ int main(int argc, char **argv) {
       /* The file holds the Wi-Fi password: gone once read. */
       DeleteFileA(opt.sta_config.c_str());
     }
-    std::vector<uint8_t> message;
     PcapWriter capture;
     const bool capture_on = !opt.pcap.empty() && capture.open(opt.pcap);
     if (!opt.pcap.empty()) log_line(capture_on ? "capturing to " + opt.pcap : "cannot write " + opt.pcap);
@@ -616,6 +620,9 @@ int main(int argc, char **argv) {
       uint64_t asks_total = 0, agreements = 0, refusals = 0, delbas = 0, setup_failures = 0, pause_errors = 0,
                gate_holds = 0, sync_frames = 0, dropped = 0;
       uint64_t agree_frames = 0, agree_notifs = 0, agree_singles = 0;
+      /* A send on a kept session (keep_ba_session): its counters at the start. */
+      bool kept_check = false;
+      uint64_t kept_frames = 0, kept_acked = 0;
     } agg;
     agg.sched.reset();
     agg.sched.assumeZero = true; /* upstream's default (iface161) */
@@ -629,6 +636,16 @@ int main(int argc, char **argv) {
     const auto agg_queued = [&]() -> unsigned {
       if constexpr (Dev::kCapabilities.supports_aggregate) return dev.agg_queued();
       else return 0u;
+    };
+    /* A-MPDU frames go out with no rate from us: the firmware picks one rate for
+     * the whole chain from the TLC_MNG_CONFIG_CMD v6 table that agg_enable installs
+     * as soon as the peer agrees to Block Ack. With no rate table (or with CMD_RATE
+     * on every MPDU) it sent each MPDU on its own instead (measured on the BE211,
+     * 2026-12-13: 140 frames, 0 Block Acks, largest 0, 140 singles). transmit_agg
+     * keeps the optional rate argument for a port with its own rate control. */
+    const auto agg_transmit = [&](const std::vector<uint8_t> &qos, const TxRate &r) -> int {
+      (void)r;
+      return dev.transmit_agg(qos.data(), qos.size(), false);
     };
     /* The card's channel flags; a backend that does not enforce passive
      * channels reads every channel as active (radio::channel_allows_tx). */
@@ -660,15 +677,28 @@ int main(int argc, char **argv) {
      * unicast and multicast until then (2026-11-25). */
     bool bz_card = false;
     if constexpr (std::is_same_v<Dev, IwxDevice>) bz_card = dev.bz_card();
+    /* BE200: an agreed TX Block Ack session is kept between sends (cards.h). */
+    bool keep_ba_session = false;
+    if constexpr (std::is_same_v<Dev, IwxDevice>) keep_ba_session = dev.card().mld_agg_keep_session;
     /* PR #95's AX203 fixes (declined receive Block Ack, station pause during
      * transfers) are measured on AX203 only; BE200 keeps its old behavior. */
     bool ax203 = false;
-    if constexpr (std::is_same_v<Dev, IwxDevice>) ax203 = dev.ax203_card();
+    bool late_card = false;
+    if constexpr (std::is_same_v<Dev, IwxDevice>) {
+      ax203 = dev.ax203_card();
+      late_card = dev.late_listener();
+    }
+    const bool yield_capable = ax203 || late_card;
     bool ma = false;
+    /* Sc/WH (BE211) asserts on a VHT80 2SS data frame; its ladder stays 1SS.
+     * Everything else keeps two streams. */
+    bool vht_1ss = false;
+    if constexpr (std::is_same_v<Dev, IwxDevice>) vht_1ss = dev.vht_single_stream();
     if constexpr (std::is_same_v<Dev, IwxDevice>) ma = dev.ma_card();
     /* Ma keeps Block Ack: declined, the iPhone sent no data frame at all
      * (hardware, 7E40, 2026-12-01). */
-    const bool decline_ba = opt.no_block_ack || (bz_card && !ma && !opt.bz_block_ack);
+    bool decline_ba = opt.no_block_ack || (bz_card && !ma && !opt.bz_block_ack);
+    if constexpr (std::is_same_v<Dev, IwxDevice>) decline_ba |= dev.card().single_frame_awdl_rx();
     unsigned ma_ba_logged = 0; /* Ma (experimental): the first ADDBA/DELBA frames, in full */
     struct PeerHeard {
       uint8_t addr[6] = {};
@@ -760,7 +790,7 @@ int main(int argc, char **argv) {
           for (size_t i = 0; i + 2 <= ies_len;) {
             const uint8_t id = ies[i], n = ies[i + 1];
             if (i + 2 + n > ies_len) break;
-            if (id == 0 && n <= 32) b.ssid.assign(reinterpret_cast<const char *>(ies + i + 2), n);
+            if (id == 0) wifi_scan::note_ssid(b.ssid, ies + i + 2, n);
             else if ((id == 3 || id == 61) && n >= 1 && ies[i + 2]) ch = ies[i + 2];
             i += 2 + n;
           }
@@ -957,14 +987,12 @@ int main(int argc, char **argv) {
       }
       /* The radiotap header winawdl's radio sends: flags and signal. */
       constexpr size_t kRadiotapBytes = 10;
-      message.assign(kRadiotapBytes, 0);
-      message[2] = kRadiotapBytes;
+      uint8_t rt_hdr[kRadiotapBytes] = {0, 0, kRadiotapBytes, 0};
       const uint32_t present = (1u << 1) | (1u << 5);
-      std::memcpy(&message[4], &present, 4);
-      message[8] = 0;
-      message[9] = static_cast<uint8_t>(f.dbm);
-      message.insert(message.end(), f.data, f.data + f.len);
-      if (message.size() <= RADIO_LINK_MAX_PAYLOAD) pipe.queue_send(RADIO_LINK_RX, message);
+      std::memcpy(rt_hdr + 4, &present, 4);
+      rt_hdr[9] = static_cast<uint8_t>(f.dbm);
+      if (kRadiotapBytes + f.len <= RADIO_LINK_MAX_PAYLOAD)
+        pipe.queue_rx({rt_hdr, kRadiotapBytes}, {f.data, f.len});
     });
     if constexpr (std::is_same_v<Dev, IwxDevice>) dev.set_station_beside(sta != nullptr);
     if (!dev.start_monitor(opt.channel, opt.width, dev.hw_address().data())) {
@@ -993,6 +1021,7 @@ int main(int argc, char **argv) {
       } else {
         tap_thread = std::thread([&] {
           std::vector<uint8_t> eth;
+          eth.reserve(2048);
           while (!stopping()) {
             if (!sta->tap().read(eth, 200)) {
               Sleep(50);
@@ -1002,8 +1031,13 @@ int main(int argc, char **argv) {
             tap_reads++;
             const size_t depth = inbox.size();
             if (depth > inbox_high) inbox_high = depth;
-            if (depth < 4096) inbox.push({kStaEthernet, eth});
-            else tap_inbox_full++;
+            if (depth < 4096) {
+              inbox.push({kStaEthernet, std::move(eth)});
+              eth = std::vector<uint8_t>();
+              eth.reserve(2048);
+            } else {
+              tap_inbox_full++;
+            }
           }
         });
       }
@@ -1045,10 +1079,18 @@ int main(int argc, char **argv) {
     constexpr size_t kQueueLimit = 4096; /* large uploads must not overflow at 1024 */
     unsigned inflight = 0;
     uint64_t resent = 0, gave_up = 0, uq_dropped = 0, missing_status = 0;
-    awdl::RateLadder ladder;
-    ladder.step = txc.initial_rate_step;
-    bool ladder_seeded = false;
     const bool wide80 = opt.channel > 14 && opt.width >= 80;
+    /* The BE211 (Sc/WH) sends at one stream, so the data rate is its only lever:
+     * on 80 MHz start at VHT MCS 4 rather than HT MCS 4 on 20 MHz. */
+    const unsigned ladder_base = (vht_1ss && wide80) ? 4u : txc.initial_rate_step;
+    /* A one-stream link loses about one frame in sixteen, which sits between the
+     * 5% "climb" and 20% "drop" rules, so the ladder never moved: measured
+     * 2026-12-12, rate step 0 (0 up, 1 down) and 3.3 MB/s sending. Let that card
+     * climb while up to one frame in ten fails; the 20% rule still drops back. */
+    const unsigned up_div = vht_1ss ? 10u : 20u;
+    awdl::RateLadder ladder;
+    ladder.step = ladder_base;
+    bool ladder_seeded = false;
     const auto rate_for_step = [&](unsigned st) -> TxRate {
       TxRate r;
       if (st == 0) {
@@ -1060,7 +1102,14 @@ int main(int argc, char **argv) {
       } else {
         r.kind = TxRate::Vht;
         r.mcs = awdl::kRateMcs[st];
-        r.nss = 2;
+        /* One stream on the BE211 (Sc/WH). Two streams is what the WH firmware
+         * asserts on: the first VHT80 2SS data frame raised LMAC
+         * ADVANCED_SYSASSERT (data1 held that frame's rate, 0x0011d317) and the
+         * card self-reset. VHT80 1SS keeps the 80 MHz airtime gain -- four times
+         * the HT40 frame rate at the same share of the channel -- without the
+         * second stream the firmware cannot take. The FM radio (BE200/BE201)
+         * keeps two streams: upstream measured 2SS clean on that firmware. */
+        r.nss = vht_1ss ? 1 : 2;
         r.wide80 = true;
       }
       return r;
@@ -1078,7 +1127,7 @@ int main(int argc, char **argv) {
         if (inflight) --inflight;
         tx.slot = -1;
         const uint64_t now = now_us();
-        if (f.data && tx.attempts == 1) ladder.note(acked, wide80);
+        if (f.data && tx.attempts == 1) ladder.note_with_limit(acked, wide80 ? 7u : 4u, up_div);
         if (acked) {
           tx.acked = true; /* the pump pops completed frames from the front */
           return;
@@ -1167,6 +1216,7 @@ int main(int argc, char **argv) {
           continue;
         }
         if (inflight >= kTxWindow) break;
+        if (late_card && yield.visiting(now) && f.data) continue;
         if (gate_closed && f.data && f.frame.size() >= 10 &&
             std::memcmp(f.frame.data() + 4, agg.sched_peer, 6) == 0)
           continue;
@@ -1175,7 +1225,7 @@ int main(int argc, char **argv) {
           if (f.data) {
             if (!ladder_seeded && !opt.fixed_rate && awdl_dbm > -120 && ladder.ups == 0 && ladder.downs == 0 &&
                 ladder.ok == 0 && ladder.failed == 0) {
-              ladder.step = awdl::rssi_initial_rate_step(awdl_dbm, wide80, txc.initial_rate_step);
+              ladder.step = awdl::rssi_initial_rate_step(awdl_dbm, wide80, ladder_base);
               ladder_seeded = true;
             }
             f.rate = data_rate();
@@ -1216,8 +1266,17 @@ int main(int argc, char **argv) {
     if (opt.sta_yield_hold) {
       yield.idle_us = 30000000;
       yield.max_pause_us = 120000000;
+    } else if (late_card) {
+      /* FM radio (BE200/BE201) buffered macro-TDMA: 4.5 s full-speed AWDL bursts
+       * (with SKIP_OVER_DTIM + buffered Windows TX) + 0.5 s Wi-Fi drain windows
+       * (< 600 ms AWDL resend window so zero in-flight AWDL frames expire) so
+       * streaming/browsing stays alive while AirDrop ramps to 6-20 MB/s. */
+      yield.max_pause_us = 4500000;
+      yield.visit_us = 500000;
+      yield.min_back_us = 500000;
+      yield.idle_us = 1500000;
     }
-    if (sta && ax203)
+    if (sta && yield_capable)
       log_line(!opt.sta_yield        ? "station pause for AWDL transfers: off"
                : opt.sta_yield_hold ? "station pause for AWDL transfers: on, held until AWDL is idle for 30 s"
                                     : "station pause for AWDL transfers: on");
@@ -1335,7 +1394,11 @@ int main(int argc, char **argv) {
           TxRate rate;
           const bool unicast = !(frame[4] & 1);
           const bool data = (frame[0] & 0x0c) == 0x08;
-          if (data && unicast) awdl_unicast_data++;
+          /* Weight outgoing Windows->iPhone unicast data frames 4x on FM radios
+           * so a 2-frame /Discover or /Ask handshake triggers yield immediately
+           * even under heavy Wi-Fi traffic, while incoming /Ask does not
+           * prematurely burn the 4.5 s burst before the user clicks Accept. */
+          if (data && unicast) awdl_unicast_data += late_card ? 4 : 1;
           if (opt.coex_plan) {
             const uint64_t t = now_us();
             if (data && unicast) {
@@ -1414,6 +1477,51 @@ int main(int argc, char **argv) {
         } else if (req.type == kStaEthernet) {
           if (sta) sta->on_ethernet(req.payload.data(), req.payload.size());
         } else if (req.type == RADIO_LINK_SET_ADDRESS && req.payload.size() == 6) {
+          uint8_t prev_addr[6];
+          std::memcpy(prev_addr, dev_address, 6);
+          const bool had_addr = (prev_addr[0] | prev_addr[1] | prev_addr[2] |
+                                 prev_addr[3] | prev_addr[4] | prev_addr[5]) != 0;
+          const bool mac_changed = std::memcmp(prev_addr, req.payload.data(), 6) != 0;
+          if (had_addr && mac_changed) {
+            /* In-place AWDL MAC rotation (#231): tear down per-MAC Block Ack
+             * sessions before cycling the firmware MAC/link context (including
+             * MLD BAIDs on Ma / --bz-block-ack) and reset legacy promiscuous
+             * activity timers so no stale session or filter survives rotation. */
+            if constexpr (caps.supports_aggregate) {
+              if (agg.step != Agg::Off) {
+                if (agg.step == Agg::Agreed) {
+                  dev.agg_enable(false);
+                  dev.agg_flush();
+                }
+                if (agg.pause.paused) dev.agg_pause(false);
+                agg.pause = awdl_sched::PeerPauseState{};
+                agg.gate_since_us = 0;
+                agg.gate_kind = 0;
+                agg.step = Agg::Off;
+                agg.answered = agg.refused = agg.delba = false;
+              }
+              agg.wait.clear();
+              agg.have_dest = false;
+              agg.dest_frames = 0;
+              agg.last_peer_us = 0;
+              agg.bulk = awdl::BaTxBulk{};
+            }
+            if constexpr (caps.supports_rx_ba) {
+              for (unsigned t = 0; t < 8; t++) {
+                if (!dev.rx_ba_open(t)) continue;
+                if constexpr (std::is_same_v<Dev, IwxDevice>)
+                  dev.remove_rx_ba(t, nullptr);
+                else
+                  dev.remove_rx_ba(t);
+              }
+              rx_ba_open_us = 0;
+              last_rx_ucast_us = 0;
+              have_rx_ba_peer = false;
+              addba_pending.clear();
+              delba_pending.clear();
+              ba_owner = awdl::BaRxOwner{};
+            }
+          }
           const bool updated = dev.set_address(req.payload.data());
           update_listener();
           if constexpr (std::is_same_v<Dev, IwxDevice>) {
@@ -1426,7 +1534,26 @@ int main(int argc, char **argv) {
               break;
             }
           }
-          std::memcpy(dev_address, req.payload.data(), 6);
+          if (updated) std::memcpy(dev_address, req.payload.data(), 6);
+          if (had_addr && mac_changed && updated) {
+            /* Retire unsent (slot < 0) old-SA queued frames while preserving
+             * in-flight TX slots (slot >= 0) so `inflight` stays exact. */
+            for (auto &f : uq) {
+              if (f.tx.slot < 0 && f.frame.size() >= 16 &&
+                  std::memcmp(f.frame.data() + 10, prev_addr, 6) == 0) {
+                f.tx.abandon = true;
+              }
+            }
+            for (auto it = mcastq.begin(); it != mcastq.end();) {
+              if (it->frame.size() >= 16 &&
+                  std::memcmp(it->frame.data() + 10, prev_addr, 6) == 0) {
+                it = mcastq.erase(it);
+              } else {
+                ++it;
+              }
+            }
+            log_line("awdl: rotated local MAC; reset BA sessions and retired old-SA queued frames");
+          }
         } else if (req.type == RADIO_LINK_SET_BSSID_FILTER && req.payload.size() == 6) {
           std::lock_guard<std::mutex> l(filter_mutex);
           std::memcpy(bssid_filter, req.payload.data(), 6);
@@ -1545,6 +1672,13 @@ int main(int argc, char **argv) {
         /* Record a snapshot when a bulk send ends so reports never show only a
          * later idle line (#4). */
         if (was_bulk && !agg.bulk.bulk && agg.step != Agg::Off) log_agg_snapshot();
+        if (keep_ba_session && !was_bulk && agg.bulk.bulk && agg.step == Agg::Agreed) {
+          const auto &a = dev.agg_stats();
+          agg.kept_check = true;
+          agg.kept_frames = a.frames;
+          agg.kept_acked = a.acked;
+          log_line("aggregate: new send on the kept Block Ack session");
+        }
         if (agg.step == Agg::Off && agg.bulk.bulk && agg.have_dest && t >= agg.retry_us) {
           if (dev.agg_setup(agg.dest, opt.channel > 14 && opt.width >= 80, true)) {
             std::memcpy(agg.peer, agg.dest, 6);
@@ -1580,6 +1714,7 @@ int main(int argc, char **argv) {
               agg.agree_frames = a.frames;
               agg.agree_notifs = a.notifs;
               agg.agree_singles = a.singles;
+              agg.kept_check = false;
               log_line("aggregate: the peer agreed (window " + std::to_string(agg.peer_window) + "); sending A-MPDUs");
             } else {
               agg.setup_failures++;
@@ -1656,15 +1791,16 @@ int main(int argc, char **argv) {
           const unsigned agg_cap =
               (agg.peer_window < awdl::kBaWindowMax && agg.peer_window < hw_cap) ? agg.peer_window : hw_cap;
           bool agg_sent = false;
+          std::vector<uint8_t> qos;
+          const TxRate agg_r = data_rate();
           while (agg.step == Agg::Agreed && !agg.wait.empty() && !agg.pause.paused && !draining &&
                  dev.agg_queued() < agg_cap) {
-            std::vector<uint8_t> qos;
             if (!awdl::build_qos_data(agg.wait.front().data(), agg.wait.front().size(), 0, dev.agg_seq(), qos)) {
               uq.push_back({std::move(agg.wait.front()), TxRate{}, true});
               agg.wait.pop_front();
               continue;
             }
-            if (dev.transmit_agg(qos.data(), qos.size(), false) < 0) break;
+            if (agg_transmit(qos, agg_r) < 0) break;
             agg.wait.pop_front();
             agg.last_agg_us = t;
             agg_sent = true;
@@ -1673,9 +1809,10 @@ int main(int argc, char **argv) {
           /* The bulk send is over: end the session ourselves (DELBA), so the
            * next send asks again instead of sending A-MPDUs the peer may
            * have stopped taking (#4). */
-          if (agg.step == Agg::Agreed && !agg.pause.paused &&
+          if (agg.step == Agg::Agreed && !agg.pause.paused && !keep_ba_session &&
               awdl::ba_tx_session_idle(agg.bulk.bulk, agg.wait.size(), dev.agg_queued(), agg.last_agg_us,
-                                       agg.agreed_us, t)) {
+                                       agg.agreed_us, t,
+                                       bz_card ? awdl::kBzBaTxIdleEndUS : awdl::kBaTxIdleEndUS)) {
             static const uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
             uint8_t delba[awdl::kDelbaLength];
             awdl::build_delba(delba, agg.peer, dev_address, kAwdlBssid, 0, true, ++mgmt_seq);
@@ -1687,6 +1824,24 @@ int main(int argc, char **argv) {
             uq.push_front({std::vector<uint8_t>(delba, delba + sizeof(delba)), TxRate{}, false});
           }
           const auto &a = dev.agg_stats();
+          if (agg.step == Agg::Agreed && agg.kept_check) {
+            const auto check = awdl::ba_tx_kept_send_check(a.frames - agg.kept_frames, a.acked - agg.kept_acked);
+            if (check == awdl::KeptSendCheck::Acked) {
+              agg.kept_check = false;
+            } else if (check == awdl::KeptSendCheck::Stalled) {
+              agg.kept_check = false;
+              agg.retry_us = t + awdl::kBaTxFailBackoffUS;
+              char detail[128];
+              std::snprintf(detail, sizeof(detail),
+                            "no Block Acks on the kept session after %llu frames; falling back to single-frame queue",
+                            static_cast<unsigned long long>(a.frames - agg.kept_frames));
+              stop(detail);
+              static const uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
+              uint8_t delba[awdl::kDelbaLength];
+              awdl::build_delba(delba, agg.peer, dev_address, kAwdlBssid, 0, true, ++mgmt_seq);
+              uq.push_front({std::vector<uint8_t>(delba, delba + sizeof(delba)), TxRate{}, false});
+            }
+          }
           if (agg.step == Agg::Agreed &&
               awdl::ba_tx_stalled_as_singles(a.frames - agg.agree_frames, a.notifs - agg.agree_notifs,
                                              a.singles - agg.agree_singles)) {
@@ -1727,22 +1882,21 @@ int main(int argc, char **argv) {
           }
         }
       }
-      if constexpr (caps.supports_station) if (opt.sta_yield && sta && ax203) {
+      if constexpr (caps.supports_station) if (opt.sta_yield && sta && yield_capable) {
         const uint64_t t = now_us();
         if (t - yield_tick_us >= 100000) {
           yield_tick_us = t;
           /* The station failed, rejoined or could not pause meanwhile. */
           if (yield.paused && !sta->yielded()) yield.resumed(t);
           const auto &sp = dev.sta_params();
-          /* Not on a Wi-Fi 6 (HE) link: resuming one after a pause timed out
-           * LINK_CONFIG and the firmware asserted (#96, AX203, v2.3.4). The
-           * pause was only proven on Wi-Fi 5 links (#95). */
-          if (sp.he && !yield_he_noted) {
+          /* Not on a Wi-Fi 6 (HE) link for AX203 LINK_CONFIG pause (#96);
+           * FM-radio PM yield (late_card) does not touch LINK_CONFIG. */
+          if (sp.he && !late_card && !yield_he_noted) {
             yield_he_noted = true;
             log_line("station pause for AWDL transfers: skipped on this Wi-Fi 6 link (#96)");
           }
           const bool eligible = sta->state() == WifiStation::State::Running && sp.channel &&
-                                sp.channel != dev.channel() && !sp.he;
+                                sp.channel != dev.channel() && (!sp.he || late_card);
           sta_yield::Action a = yield.tick(t, awdl_unicast_data, eligible);
           if (a == sta_yield::Action::Pause && !sta->set_yield(true)) {
             yield.refused(t);
@@ -1918,7 +2072,7 @@ int main(int argc, char **argv) {
             log_line("event: wifi-unsupported " + sta->unsupported());
           log_line(std::string("event: wifi ") + sta->state_name());
         }
-        if constexpr (caps.supports_station) {
+        if constexpr (caps.supports_station) if (!sta->yielded()) {
           std::vector<uint8_t> ans;
           while (sta->take_addba(ans)) {
             TxRate r;
@@ -1927,7 +2081,10 @@ int main(int argc, char **argv) {
               log_line("station: failed to queue action frame");
           }
         }
-        if (sta->state() != WifiStation::State::Running || sta->tx_pending()) busy = true;
+        const WifiStation::State st = sta->state();
+        const bool joining = st != WifiStation::State::Idle && st != WifiStation::State::Running &&
+                             st != WifiStation::State::Failed;
+        if (joining || sta->tx_pending()) busy = true;
       }
       if constexpr (std::is_same_v<Dev, IwxDevice>) {
         if (dev.keep_on_channel()) busy = true;
@@ -1936,7 +2093,8 @@ int main(int argc, char **argv) {
       }
       update_listener();
       if (pump()) busy = true;
-      if (inflight > 0 || !uq.empty() || !agg.wait.empty() || agg_queued() > 0) busy = true;
+      const bool uq_held = late_card && yield.visiting(now_us());
+      if (inflight > 0 || (!uq.empty() && !uq_held) || !agg.wait.empty() || agg_queued() > 0) busy = true;
       {
         const uint64_t t_end = now_us(), d = t_end - loop_mark;
         loop_mark = t_end;
@@ -1947,7 +2105,15 @@ int main(int argc, char **argv) {
       if (busy) {
         idle_rounds = 0;
       } else if (++idle_rounds > 200) {
-        Sleep(1); /* quiet: 1 ms ticks (timeBeginPeriod) */
+        if (pipe.arm_shm_tx_wait()) {
+          HANDLE wakes[2] = {};
+          DWORD nwake = 0;
+          if (inbox.wake_event()) wakes[nwake++] = inbox.wake_event();
+          if (pipe.shm_tx_event()) wakes[nwake++] = pipe.shm_tx_event();
+          if (nwake) WaitForMultipleObjects(nwake, wakes, FALSE, 1);
+          else Sleep(1);
+          pipe.disarm_shm_tx_wait();
+        }
       } else {
         SwitchToThread();
       }
@@ -2001,11 +2167,16 @@ int main(int argc, char **argv) {
         /* A fast discovery scan is not the service's Wi-Fi list: it covers 11
          * channels, and a partial list would make a pending "connect to X"
          * fail as not found (Supervisor.AfterScan). So no scan events for it. */
-        if (fast_discovery_running)
+        if (fast_discovery_running) {
           log_line(started ? "fast discovery scan started (" + std::to_string(fast_channel_count) + " channels)"
                            : std::string("fast discovery scan did not start"));
-        else
+          if (!started) {
+            scan_started = false;
+            fast_discovery_running = false;
+          }
+        } else {
           log_line(started ? "event: scan-started" : "event: scan-started (beacons on this channel only)");
+        }
       }
       bool scan_running = false;
       if constexpr (caps.supports_umac_scan) scan_running = scan_started && dev.scan_running();
@@ -2106,7 +2277,7 @@ int main(int argc, char **argv) {
                    " packets in, " + std::to_string(sta->tx_packets()) + " out; frames to the AP " +
                    std::to_string(sta_submitted) + " submitted, " +
                    std::to_string(sta_acked) + " acknowledged, " + std::to_string(sta_failed) +
-                   " not (txBA " + (sta->tx_ba_active() ? "on" : "off") + ", BAs " + std::to_string(sta_tx_ba) +
+                   " not (txBA " + (sta->tx_ba_firmware() ? "firmware" : sta->tx_ba_active() ? "on" : "off") + ", BAs " + std::to_string(sta_tx_ba) +
                    ", txRate " + txr + "); from the AP " + std::to_string(r.data) + " data frames (" + std::to_string(r.unicast) + " unicast), " + std::to_string(r.amsdu) +
                    " A-MSDU, dropped " + std::to_string(r.undecrypted) + " undecrypted, " +
                    std::to_string(r.not_llc) + " not LLC, " + std::to_string(r.tap_failed) + " TAP; TAP writes " +
@@ -2121,10 +2292,7 @@ int main(int argc, char **argv) {
                    std::to_string(loop_rounds ? loop_us_sum / loop_rounds : 0) + " us, max " +
                    std::to_string(loop_us_max) + " us; TX wait " +
                    std::to_string(sta->tx_wait_queued()) + " queued, " +
-                   std::to_string(sta->tx_wait_dropped()) + " dropped; RX reorder " +
-                   std::to_string(sta->rx_reorder_timeouts()) + " timeouts, " +
-                   std::to_string(sta->rx_reorder_duplicates()) + " duplicates, " +
-                   std::to_string(sta->rx_reorder_resyncs()) + " resyncs; last rate 0x" +
+                   std::to_string(sta->tx_wait_dropped()) + " dropped; last rate 0x" +
                    std::to_string(r.last_rate) + " width " + std::to_string(r.last_rate_width) +
                    ", mcs " + std::to_string(r.last_rate_mcs));
           loop_rounds = loop_us_sum = loop_us_max = 0;
@@ -2174,13 +2342,8 @@ int main(int argc, char **argv) {
       log_line("device stop did not complete cleanly; a PnP restart is required");
     }
     };
-    if (opt.kernel) {
-      KernelDevice kdev(log_line);
-      run(kdev);
-    } else {
-      IwxDevice idev(log_line);
-      run(idev);
-    }
+    IwxDevice idev(log_line);
+    run(idev);
     g_stop = true;
   });
 
@@ -2192,9 +2355,12 @@ int main(int argc, char **argv) {
     radio_link_hello hello{RADIO_LINK_VERSION, opt.channel,
                            static_cast<uint8_t>(opt.channel <= 14 ? 20 : opt.width),
                            {pipe.shm_cap_flag(), 0}};
+    if (!pipe.send(RADIO_LINK_HELLO, {reinterpret_cast<const uint8_t *>(&hello), sizeof(hello)})) {
+      pipe.drop_client();
+      continue;
+    }
     client_connected = true;
-    pipe.send(RADIO_LINK_HELLO, {reinterpret_cast<const uint8_t *>(&hello), sizeof(hello)});
-    log_line("client connected");
+    log_line("client connected (shm=" + std::to_string(pipe.shm_cap_flag()) + ")");
     radio_link_header header{};
     while (!stopping() && pipe.read_exact(&header, sizeof(header))) {
       if (header.length > RADIO_LINK_MAX_PAYLOAD) {
@@ -2204,7 +2370,8 @@ int main(int argc, char **argv) {
       payload.resize(header.length);
       if (header.length && !pipe.read_exact(payload.data(), header.length)) break;
       if (inbox.size() > 4096) continue; /* the card is not keeping up: drop */
-      inbox.push({header.type, payload});
+      inbox.push({header.type, std::move(payload)});
+      payload = std::vector<uint8_t>();
     }
     client_connected = false;
     {

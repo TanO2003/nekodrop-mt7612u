@@ -17,6 +17,9 @@ public sealed partial class App : Application
     [STAThread]
     public static int Main(string[] args)
     {
+#if DEBUG
+        if (args is ["--rust-desktop-smoke"] or ["--rust-desktop-smoke", _]) return RunDesktopSmoke(args.Length > 1 ? args[1] : "upgrade");
+#endif
         if (SelfTests.TryRun(args) is { } exitCode) return exitCode;
         // Started by the plugin store to replace this copy: wait for it to quit first.
         int after = Array.IndexOf(args, "--after");
@@ -55,7 +58,16 @@ public sealed partial class App : Application
             EngineLog($"ui: could not hand {DescribeArgs(args)} to the running nekodrop: {why?.GetType().Name}: {why?.Message}");
             return 0;
         }
-        var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var offline = args.Any(a => a is "--snapshot" or "--panel-selftest" or "--update-selftest");
+        using var desktop = offline ? null : RustDesktop.Open(EngineLog);
+        if (!offline && desktop is null)
+        {
+            const string error = "Cannot start the Rust core (nekodrop-cli.exe). Repair the installation and restart nekodrop.";
+            EngineLog(error);
+            MessageBox.Show(error, "nekodrop", MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
+        }
+        var app = new App(desktop) { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app._pipeName = pipeName;
         app._startArgs = args;
         return app.Run();
@@ -74,7 +86,7 @@ public sealed partial class App : Application
     string[] _startArgs = [];
     public static App Instance => (App)Current;
     public AppModel Model { get; } = new();
-    public Settings Settings { get; } = Settings.Load();
+    public Settings Settings { get; }
     public ServiceLink Service { get; } = new();
     QuickModeSelection? _quickModes;
     internal QuickModeSelection QuickModes => _quickModes ??= new(Service.SetModeAsync, Service.RequestStatus);
@@ -84,10 +96,9 @@ public sealed partial class App : Application
     /// and Huawei Share (created when switched on), and from start-up on also Xiaomi
     /// Share (Lyra and the QR receiver) and each installed third-party module.
     /// </summary>
-    public ProtocolHost Protocols { get; } = new(ProtocolCatalog.Create());
-    /// <summary>The Xiaomi engines live the whole run (the pairing window uses the QR receiver); the host routes to them.</summary>
+    public ProtocolHost Protocols { get; }
+    /// <summary>The QR window only renders pairing information supplied by the Rust listener.</summary>
     public XiaomiShareEngine Xiaomi { get; } = new();
-    public XiaomiLyraShareEngine XiaomiLyra { get; } = new();
     /// <summary>Third-party modules from the plugin store (Plugins.cs): loaded once, routed by the host.</summary>
     public PluginHost Plugins { get; } = new();
     readonly Wake _wake = new();
@@ -110,6 +121,9 @@ public sealed partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+#if DEBUG
+        if (_startArgs.Length > 0 && _startArgs[0] == "--rust-desktop-smoke") { _ = DesktopSmokeAsync(_startArgs.Length > 1 ? _startArgs[1] : "upgrade"); return; }
+#endif
         L.Use(Settings.Language);
         var snap = Array.IndexOf(_startArgs, "--snapshot");
         if (snap >= 0 && snap + 1 < _startArgs.Length) { Settings.ReadOnly = true; Snapshot(_startArgs[snap + 1]); return; }
@@ -125,7 +139,8 @@ public sealed partial class App : Application
             EngineLog($"ui: unobserved task exception: {args.Exception.Flatten()}");
             args.SetObserved();
         };
-        foreach (var rec in TransferHistory.Load()) Model.History.Add(rec);
+        if (_desktop is not null) _ = _desktop.ListenAsync();
+        foreach (var rec in _desktop?.History ?? TransferHistory.Load()) Model.History.Add(rec);
         Shell.SetIdentity();
         Shell.Log = EngineLog;
         SmoothScroll.Register();
@@ -153,17 +168,7 @@ public sealed partial class App : Application
         Model.RelayOn = Settings.RelayOn;
         Service.Connected += up => { if (up) Dispatcher.BeginInvoke(ReportPanelVisibility); };
         Service.Start();
-        Engine.Event += (source, o) => Dispatcher.BeginInvoke(() =>
-        {
-            if (_quitting) return;
-            if (Engine.IsCurrent(source) && !_restartEngine) OnEngine(o);
-            else if (Engine.IsRetiring(source) && ((string?)o["event"] is "stored" or "lost" ||
-                     (string?)o["event"] == "send" && (string?)o["state"] is "done" or "sent" or "failed" or "declined" or "cancelled"))
-                OnEngine(o);
-        });
-        Engine.Event += (_, o) => { if (!ProgressTooSoon(o)) EngineLog(o.ToJsonString()); };
-        Engine.Log += EngineLog;
-        Protocols.Event += (name, o) => Dispatcher.BeginInvoke(() => OnEngine(o));
+        Protocols.Event += (name, o) => DispatchEngine(o);
         Protocols.Event += (name, o) =>
         {
             var ev = (string?)o["event"];
@@ -172,10 +177,10 @@ public sealed partial class App : Application
             EngineLog(o.ToJsonString());
         };
         Protocols.Log += EngineLog;
-        Protocols.Created += (name, engine) =>
+        Protocols.Event += (name, data) =>
         {
-            if (engine is not MtaEngine mta) return;
-            mta.IncomingHandshake += () => Dispatcher.BeginInvoke(() =>
+            if (name != "mta2" || (string?)data["event"] != "mta_handshake") return;
+            Dispatcher.BeginInvoke(() =>
             {
                 /* An Android phone starts a transfer: if it may be a relay end, wake the other end's protocol early. */
                 foreach (var protocol in WorkingRelayRules.Where(r => r.From.Protocol == RelayEnd.Mta).Select(r => r.To.Protocol).Distinct())
@@ -185,13 +190,13 @@ public sealed partial class App : Application
         Plugins.Log += EngineLog;
         Plugins.Call += (engine, name, args, seq) => Dispatcher.BeginInvoke(() => OnPluginCall(engine, name, args, seq));
         Plugins.Load();
-        foreach (var module in Plugins.Engines) module.Ended += e => Dispatcher.BeginInvoke(() => CloseModuleDialog(e));
+        foreach (var module in Plugins.Engines) module.Ended += e => Dispatcher.BeginInvoke(() => { CloseModuleDialog(e); ClearPluginUi(e); });
         // One routing for every protocol: the host also owns the Xiaomi engines and the modules.
-        Protocols.Add(new(XiaomiShareEngine.Protocol, s => s.XiaomiShareOn, XiaomiShareEngine.IsPeer, XiaomiShareEngine.IsRequest,
-            () => Readiness.Yes, () => Xiaomi, UntrustedNames: true, Resident: true));
-        Protocols.Add(new(XiaomiLyraShareEngine.ProtocolName, s => s.XiaomiShareOn, XiaomiLyraShareEngine.IsPeer, XiaomiLyraShareEngine.IsRequest,
-            () => Readiness.Yes, () => XiaomiLyra, UntrustedNames: true, Resident: true));
-        foreach (var module in Plugins.Engines) Protocols.Add(module.Spec());
+        Protocols.Add(DesktopSpec(new(XiaomiShareEngine.Protocol, s => s.XiaomiShareOn, XiaomiShareEngine.IsPeer, XiaomiShareEngine.IsRequest,
+            () => Readiness.No("Rust Xiaomi worker required"), () => throw new NotSupportedException(), UntrustedNames: true, Resident: true)));
+        Protocols.Add(DesktopSpec(new(XiaomiLyraShareEngine.ProtocolName, s => s.XiaomiShareOn, XiaomiLyraShareEngine.IsPeer, XiaomiLyraShareEngine.IsRequest,
+            () => Readiness.No("Rust Lyra worker required"), () => throw new NotSupportedException(), UntrustedNames: true, Resident: true)));
+        foreach (var module in Plugins.Engines) Protocols.Add(DesktopSpec(module.Spec(), module));
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnQuickShareNetworkChanged;
         Model.LocalSendOn = Settings.LocalSendOn;
         EngineLog(Protocols.DescribeReadiness());
@@ -259,13 +264,34 @@ public sealed partial class App : Application
         _appleIdTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
         _appleIdTimer.Tick += async (_, _) =>
         {
-            _appleIdTimer.Interval = TimeSpan.FromHours(12);
-            if (!Settings.AppleIdOn || AppleIdentity.Source != "appleid") return;
+            _appleIdTimer.Stop();
             var before = AppleIdentity.CertificateUntil;
-            var result = await AppleIdSession.Refresh();
-            if (result == 0 && AppleIdentity.CertificateUntil != before) RestartEngine();
+            try
+            {
+                if (!Settings.AppleIdOn || AppleIdentity.Source != "appleid") return;
+                var result = await AppleIdSession.Refresh();
+                if (result == 0 && AppleIdentity.CertificateUntil != before)
+                {
+                    _settings?.ShowIdentity();
+                    RestartEngine();
+                }
+            }
+            finally
+            {
+                _appleIdTimer.Interval = Settings.AppleIdOn && AppleIdentity.Source == "appleid" && !AppleIdentity.Present
+                    ? TimeSpan.FromMinutes(15) : TimeSpan.FromHours(12);
+                _appleIdTimer.Start();
+            }
         };
         _appleIdTimer.Start();
+    }
+
+    internal void RetryPendingAppleId()
+    {
+        if (_appleIdTimer is not { } timer || AppleIdentity.Source != "appleid" || AppleIdentity.Present) return;
+        timer.Stop();
+        timer.Interval = TimeSpan.FromMinutes(2);
+        timer.Start();
     }
 
     /// <summary>Who can send to this PC, from the AirDrop mark: "off", "contacts" or "everyone".</summary>
@@ -297,9 +323,14 @@ public sealed partial class App : Application
         Model.XiaomiOn = Settings.XiaomiShareOn;
         Model.RelayOn = Settings.RelayOn;
         Model.LocalSendOn = Settings.LocalSendOn;
+        Model.QuickShareOn = Settings.QuickShareOn;
+        Model.HuaweiShareOn = Settings.HuaweiShareOn;
         // Loads what was switched on, unloads what was switched off; a new engine
         // starts looking if a panel is open.
         Protocols.Apply(Settings);
+        Model.OtherProtocolOn = Protocols.LiveNames.Any(name =>
+            name is not (RelayEnd.Mta or LocalSendEngine.ProtocolName or QuickShareEngine.Protocol
+                or HuaweiShareEngine.Protocol or XiaomiShareEngine.Protocol or XiaomiLyraShareEngine.ProtocolName));
         if (HasLookingPanel) Protocols.Look(true);
     }
 
@@ -374,13 +405,39 @@ public sealed partial class App : Application
 
     void OnQuickShareNetworkChanged(object? sender, EventArgs e)
     {
-        Protocols.Get<QuickShareEngine>()?.RefreshNetwork();
         Dispatcher.BeginInvoke(() =>
         {
             FollowClashTun();
-            Protocols.Get(HuaweiShareEngine.Protocol)?.Apply(Settings);
             Protocols.Get(XiaomiShareEngine.Protocol)?.Apply(Settings);
+            RefreshModulesLater();
         });
+    }
+
+    System.Windows.Threading.DispatcherTimer? _moduleNetworkTimer;
+
+    /// <summary>
+    /// Third-party modules get the PC's address when they start: start the ones that
+    /// waited for a network, and restart the ones whose address changed. Address
+    /// changes come in bursts, and On-Demand mode takes Wi-Fi away for a transfer and
+    /// gives it back: wait until it is quiet and no transfer runs. A module whose
+    /// address is the same by then is left alone.
+    /// </summary>
+    void RefreshModulesLater()
+    {
+        if (_quitting || Plugins.Engines.Count == 0) return;
+        if (_moduleNetworkTimer is null)
+        {
+            _moduleNetworkTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+            _moduleNetworkTimer.Tick += (_, _) =>
+            {
+                if (!_quitting && HasActiveTransfer()) return; // check again in 2 s
+                _moduleNetworkTimer.Stop();
+                if (_quitting) return;
+                foreach (var module in Plugins.Engines) Protocols.Get(module.Protocol)?.Apply(Settings);
+            };
+        }
+        _moduleNetworkTimer.Stop();
+        _moduleNetworkTimer.Start();
     }
 
     public void SetRelay(bool on)
@@ -421,6 +478,11 @@ public sealed partial class App : Application
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnQuickShareNetworkChanged;
             Protocols.Dispose();
             await UpdateEngine();
+            if (_desktop is not null)
+            {
+                try { await _desktop.FlushAsync().WaitAsync(TimeSpan.FromSeconds(8)); }
+                catch (TimeoutException) { EngineLog("ui: timed out waiting for Rust daemon flush on exit"); }
+            }
         }
         finally
         {
@@ -518,9 +580,14 @@ public sealed partial class App : Application
                 _ = InstallUpdate();
                 break;
             case "folder":
+            {
                 var path = q["path"];
-                if (path is not null && Directory.Exists(path)) Process.Start("explorer.exe", $"\"{path}\"");
+                if (!string.IsNullOrEmpty(path) && Directory.Exists(path) && IsAllowedFolderPath(path))
+                    Process.Start("explorer.exe", $"\"{path}\"");
+                else if (!string.IsNullOrEmpty(path))
+                    EngineLog("ui: refused folder activation outside save folder/history");
                 break;
+            }
             case "copy":
             {
                 var recId = q["id"];
@@ -563,6 +630,16 @@ public sealed partial class App : Application
                 ShowWindow();
                 break;
         }
+    }
+
+    bool IsAllowedFolderPath(string path)
+    {
+        if (MediaHelper.IsInsideFolder(path, Settings.SaveFolder)) return true;
+        foreach (var rec in Model.History)
+            foreach (var p in rec.Paths)
+                if (Path.GetDirectoryName(p) is { Length: > 0 } dir && MediaHelper.IsInsideFolder(path, dir))
+                    return true;
+        return false;
     }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)

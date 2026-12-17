@@ -2,7 +2,7 @@
 #   winawdl         radio pipe, RTL8852CE radio, awdld (OWL), Wintun, AirDrop engine (MIT/GPL-2.0/GPL-3.0)
 #   devourer        winawdl's Realtek RTL8852CE user-mode radio library (GPL-2.0)
 #   ForbiddenItlwm  iwlwifi firmware and its licence (GPL-2.0 / Intel redistribution)
-#   linux-firmware  the MediaTek MT7902/MT7921/MT7922/MT7925/MT7927, Realtek RTL8922AE and Intel BE200/BE201 firmware and their licences
+#   linux-firmware  the MediaTek MT7902/MT7920/MT7921/MT7922/MT7925/MT7927, Realtek RTL8922AE and Intel BE200/BE201 firmware and their licences
 #   anDrop          its Huawei Share runtime for the optional Huawei Share worker (GPL-3.0)
 #   WirDrop         its Apple ID sign-in (appleid.exe, appleid-anisette.exe) for Contacts Only (MIT)
 #   winlibs MinGW   GCC for awdld
@@ -86,6 +86,17 @@ Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwl
 Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwlwifi/iwlwifi-ma-b0-hr-b0-89.ucode" `
          "$fwDir\iwlwifi-ma-b0-hr-b0-89.ucode" '50E64CC84D5E993745E12014B8842AED2D7DD22F5B01631E3672169FC81A1090'
 'iwlwifi-ma-b0-hr-b0-89.ucode (Ma-hr, AX201 on Meteor Lake)'
+# Sc-gf: the AX211 on Panther Lake (8086:E440, GF radio 0x10d). Core 100
+# (iwlmvm) -- the firmware that reaches ALIVE on this hardware. Verified both ways
+# on an ASUS Zenbook 14 UX3480AA.
+Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwlwifi/iwlwifi-sc-a0-gf-a0-100.ucode" `
+         "$fwDir\iwlwifi-sc-a0-gf-a0-100.ucode" '9E660E664024CA4A32D4E3D17C11B764C976C4C722B0F49D2DF2833985830D77'
+'iwlwifi-sc-a0-gf-a0-100.ucode (Sc-gf, AX211 on Panther Lake)'
+# Sc-wh: the BE211 on Panther Lake (8086:E440, WH radio 0x113). Core 102, the
+# image the port was measured with (#477); it embeds its PNVM.
+Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwlwifi/iwlwifi-sc-a0-wh-b0-c102.ucode" `
+         "$fwDir\iwlwifi-sc-a0-wh-b0-c102.ucode" 'B39CD6EB37CD299AD4122ADB534717E8FD16EB32195BACBD4143EB1FFD0A0C20'
+'iwlwifi-sc-a0-wh-b0-c102.ucode (Sc-wh, BE211 on Panther Lake)'
 
 # MT7902 firmware: three files, not a clone of all of linux-firmware. From its
 # GitLab copy: git.kernel.org answers scripts with a bot check page.
@@ -99,18 +110,20 @@ foreach ($f in @(@('mediatek/WIFI_RAM_CODE_MT7902_1.bin', 'B5958AC72C71FB8405E08
 }
 "linux-firmware (MT7902) @ $($lfw.Substring(0, 7))"
 
-# MT7922/MT7921 firmware from the same pinned linux-firmware commit.
+# MT7922/MT7921/MT7920 firmware from the same pinned linux-firmware commit.
 $mtkFw = Join-Path $tp 'linux-firmware-mt7922'
 New-Item -ItemType Directory -Force $mtkFw | Out-Null
 foreach ($f in @(@('mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin', '5356256C3A361CE6A06165F67CB01B55AECAAC0E2F8D2D9CBDE6312C4CF1A91C'),
                  @('mediatek/WIFI_RAM_CODE_MT7922_1.bin', 'AE4DAB06CC1849682E254FE97183ED093C51382BACA9B3F8A00FD6809AB71884'),
+                 @('mediatek/WIFI_MT7961_patch_mcu_1a_2_hdr.bin', 'A766C4E39815E554C80CE5B1596095FF283A60DB93356679FECD6494F71CEE23'),
+                 @('mediatek/WIFI_RAM_CODE_MT7961_1a.bin', '3EDEC74FFE341B917E7FA4DDB2B68851411F2416555F10619A5900FA4B141E6C'),
                  @('mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin', 'A276C06C2B772ADB50B86639D33C82824FF4C21D617FEB78CAEA74C040B873F6'),
                  @('mediatek/WIFI_RAM_CODE_MT7961_1.bin', 'B94217A951518A9C14095765F367BC5DD7698F2DC033941D6F18FC2EBD6A2AB9'),
                  @('LICENSES/LICENCE.mediatek', 'A90D3F66704D85889945FEC5525EA77622549DA83ACED1AAC99828383F8F1805'))) {
   Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/$($f[0])" `
            (Join-Path $mtkFw (Split-Path $f[0] -Leaf)) $f[1]
 }
-"linux-firmware (MT7922/MT7921) @ $($lfw.Substring(0, 7))"
+"linux-firmware (MT7922/MT7921/MT7920) @ $($lfw.Substring(0, 7))"
 
 $mt7925Fw = Join-Path $tp 'linux-firmware-mt7925'
 New-Item -ItemType Directory -Force $mt7925Fw | Out-Null

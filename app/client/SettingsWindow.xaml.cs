@@ -76,6 +76,8 @@ public partial class SettingsWindow : Window
         (s.MediaFormat == "original" ? MediaOriginal : MediaCompatible).IsChecked = true;
         AutoConvertHeicBox.IsChecked = s.AutoConvertHeic;
         AutoCopyTextBox.IsChecked = s.AutoCopyReceivedText;
+        SortReceivedFilesBox.IsChecked = s.SortReceivedFiles;
+        PreserveTimestampsBox.IsChecked = s.PreserveTimestamps;
         StartupBox.IsChecked = s.StartWithWindows;
         HotkeyBox.IsChecked = s.Hotkey;
         ShowSpeedBox.IsChecked = s.ShowTransferSpeed;
@@ -125,6 +127,11 @@ public partial class SettingsWindow : Window
         ShowIdentity();
         _hotkeyKeys = Hotkey.TryParse(s.HotkeyKeys, out _, out _) ? s.HotkeyKeys : Hotkey.Default;
         ShowHotkey();
+        foreach (ComboBoxItem item in LanguageBox.Items)
+            SortLanguageBox.Items.Add(new ComboBoxItem { Tag = item.Tag,
+                Content = item.Tag as string == "auto" ? L.T("set.followApp") : item.Content });
+        SortLanguageBox.SelectedItem = SortLanguageBox.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => item.Tag as string == s.SortFolderLanguage) ?? SortLanguageBox.Items[0];
         LanguageBox.SelectedItem = LanguageBox.Items.OfType<ComboBoxItem>()
             .FirstOrDefault(item => string.Equals(item.Tag as string, s.Language, StringComparison.Ordinal)) ?? LanguageBox.Items[0];
         BuildAccents(s.Accent);
@@ -588,7 +595,7 @@ public partial class SettingsWindow : Window
     {
         var s = A.Settings;
         var name = NameBox.Text.Trim();
-        if (name.Length > 0) s.DeviceName = name;
+        s.SetDeviceName(name, Environment.MachineName);
         s.CustomSaveFolder = _customFolder;
         s.AutoAcceptMode = AutoAcceptEveryone.IsChecked == true ? "everyone" : AutoAcceptContacts.IsChecked == true ? "contacts" : "off";
         s.Ask = s.AutoAcceptMode != "everyone";
@@ -597,6 +604,9 @@ public partial class SettingsWindow : Window
         s.MediaFormat = mediaFormat;
         s.AutoConvertHeic = AutoConvertHeicBox.IsChecked == true;
         s.AutoCopyReceivedText = AutoCopyTextBox.IsChecked == true;
+        s.SortFolderLanguage = (SortLanguageBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
+        s.SortReceivedFiles = SortReceivedFilesBox.IsChecked == true;
+        s.PreserveTimestamps = PreserveTimestampsBox.IsChecked == true;
         s.StartWithWindows = StartupBox.IsChecked == true;
         var appleIdOn = AppleIdOnBox.IsChecked == true;
         var receive = appleIdOn && ReceiveContacts.IsChecked == true && AppleIdentity.Present ? "contacts" : "everyone";
@@ -659,7 +669,7 @@ public partial class SettingsWindow : Window
         var accent = ChosenAccent();
         var accentChanged = accent != s.Accent;
         s.Accent = accent;
-        s.Save();
+        var saved = await s.SaveAsync();
         if (trayChanged) A.RefreshTrayIcon();
         try { Shell.Register(s.StartWithWindows); } catch (Exception) { }
         // The radar's centre icon is drawn when the window opens: redraw it now (#205).
@@ -702,7 +712,8 @@ public partial class SettingsWindow : Window
         A.Window?.ShowMark();
         if (accentChanged) A.ApplyTheme();
         if (languageChanged) { A.ApplyLanguage(); Close(); return; }
-        SavedText.Text = hotkeyTaken ? L.F("set.hotkeyTaken", Hotkey.Show(_hotkeyKeys)) : "✓ " + L.T("set.saved");
+        SavedText.Text = !saved ? "✕ " + L.T("store.failed")
+            : hotkeyTaken ? L.F("set.hotkeyTaken", Hotkey.Show(_hotkeyKeys)) : "✓ " + L.T("set.saved");
         await Task.Delay(2000);
         SavedText.Text = "";
     }
@@ -726,7 +737,7 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>What identity there is, and which buttons make sense with it.</summary>
-    void ShowIdentity()
+    internal void ShowIdentity()
     {
         var present = AppleIdentity.Present;
         var source = AppleIdentity.Source;
@@ -740,7 +751,7 @@ public partial class SettingsWindow : Window
          * turns the vcf into hashes), so hiding the button for an Apple ID identity only
          * took the entry away: an Apple ID login has no contact list otherwise. */
         ContactsButton.Visibility = present ? Visibility.Visible : Visibility.Collapsed;
-        if (!present) { IdentityText.Text = L.T("aid.none"); return; }
+        if (!present) { IdentityText.Text = L.T(source == "appleid" ? "aid.pending" : "aid.none"); return; }
         var until = AppleIdentity.CertificateUntil is { } d ? d.ToString("yyyy-MM-dd") : "?";
         var who = source == "appleid" ? L.F("aid.signedIn", AppleIdentity.Account) : L.T("aid.fromMac");
         IdentityText.Text = who + " · " + L.F("aid.until", until) + " · " + L.F("aid.contactCount", AppleIdentity.ContactCount);
@@ -764,7 +775,8 @@ public partial class SettingsWindow : Window
         {
             ShowIdentity();
             SavedText.Text = "";
-            IdentityText.Text = L.T("aid.pending") + (AppleIdentity.Present ? "\n" + IdentityText.Text : "");
+            if (AppleIdentity.Present) IdentityText.Text = L.T("aid.pending") + "\n" + IdentityText.Text;
+            A.RetryPendingAppleId();
             return;
         }
         IdentityChanged();
@@ -824,13 +836,12 @@ public partial class SettingsWindow : Window
         IdentityChanged();
     }
 
-    // ---------------------------------------- Android Share (MTA) & Relay
+    // ---------------------------------------- OPPO Share (MTA v2) & Relay
 
     void MtaOn_Changed(object sender, RoutedEventArgs e)
     {
         if (MtaBody is null) return;
-        MtaBody.IsEnabled = MtaOnBox.IsChecked == true;
-        MtaBody.Opacity = MtaBody.IsEnabled ? 1 : 0.5;
+        MtaBody.Visibility = MtaOnBox.IsChecked == true && Modules.Has(Modules.Mta) ? Visibility.Visible : Visibility.Collapsed;
         MtaRelay_Changed(MtaRelayBox, e);
     }
 
@@ -846,28 +857,26 @@ public partial class SettingsWindow : Window
     {
         XiaomiShareOnBox.IsChecked = true;
         var name = NameBox.Text.Trim();
-        A.Xiaomi.Apply(new Settings
-        {
-            DeviceName = name.Length > 0 ? name : A.Settings.DeviceName,
-            CustomSaveFolder = _customFolder,
-            XiaomiShareOn = true,
-        });
-        A.Model.XiaomiOn = true;
-        for (int i = 0; i < 40 && A.Xiaomi.Pairing is null; i++)
-            await Task.Delay(50);
-        if (A.Xiaomi.Pairing is null)
-        {
-            WarningWindow.Show(this, L.T("mx.pairTitle"), L.T("mx.err.noLan"), L.T("mx.err.noLanBody"));
-            A.ApplyMta();
-            return;
-        }
+        var remote = A.Protocols.Get(XiaomiShareEngine.Protocol) as RustProtocol;
         try
         {
+            if (remote is null || !await remote.PreviewPairingAsync(new Settings { CustomSaveFolder = _customFolder }.SaveFolder))
+                throw new System.IO.IOException("Rust Xiaomi receiver unavailable");
+            A.Xiaomi.UseName(name.Length > 0 ? name : Environment.MachineName);
+            A.Model.XiaomiOn = true;
+            for (int i = 0; i < 100 && A.Xiaomi.Pairing is null; i++) await Task.Delay(50);
+            if (A.Xiaomi.Pairing is null) throw new System.IO.IOException("Xiaomi listener not ready");
             new XiaomiShareWindow(A.Xiaomi) { Owner = this }.ShowDialog();
+        }
+        catch (System.IO.IOException ex)
+        {
+            App.EngineLog($"xiaomi: pairing unavailable: {ex.Message}");
+            XiaomiShareOnBox.IsChecked = A.Settings.XiaomiShareOn;
+            WarningWindow.Show(this, L.T("mx.pairTitle"), L.T("mx.err.noLan"), L.T("mx.err.noLanBody"));
         }
         finally
         {
-            // This preview started the receiver even before Save: restore what is stored.
+            remote?.EndPairingPreview();
             A.ApplyMta();
         }
     }
@@ -916,16 +925,16 @@ public partial class SettingsWindow : Window
         }
 
         XiaomiSystemSendButton.IsEnabled = false;
+        Device? phone = null;
         try
         {
             XiaomiSystemSendHint.Text = L.T("mx.lyra.discovering");
             XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
-            var devices = await XiaomiLyraDiscovery.DiscoverAsync(TimeSpan.FromSeconds(4));
-            var phone = devices
-                .Where(item => item.DeviceType is not 4 and not 21)
-                .OrderBy(item => item.DeviceType == 1 ? 0 : 1)
-                .ThenBy(item => item.Name)
-                .FirstOrDefault();
+            for (int i = 0; i < 40 && phone is null; i++)
+            {
+                phone = A.Model.Devices.FirstOrDefault(d => !d.Stale && XiaomiLyraShareEngine.IsPeer(d.Id));
+                if (phone is null) await Task.Delay(100);
+            }
             if (phone is null)
             {
                 XiaomiSystemSendHint.Text = L.T("mx.lyra.notFound");
@@ -934,25 +943,14 @@ public partial class SettingsWindow : Window
             }
 
             XiaomiSystemSendHint.Text = L.F("mx.lyra.connecting", phone.Name);
-            await using var client = await XiaomiLyraClient.ConnectAsync(
-                account, phone,
-                string.IsNullOrWhiteSpace(NameBox.Text) ? A.Settings.DeviceName : NameBox.Text,
-                line => App.EngineLog("xiaomi lyra: " + line));
-            await client.SendFilesAsync(dlg.FileNames, phone.Name, update =>
-            {
-                if (!Dispatcher.CheckAccess())
-                {
-                    Dispatcher.Invoke(() => ShowLyraProgress(update, phone.Name));
-                    return;
-                }
-                ShowLyraProgress(update, phone.Name);
-            });
-            XiaomiSystemSendHint.Text = L.F("mx.lyra.sent", dlg.FileNames.Length, phone.Name);
-            XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Success");
+            // Use the same daemon, transfer history and progress UI as drag-and-drop.
+            if (!A.SendFilesTo([phone], dlg.FileNames))
+                XiaomiSystemSendHint.Text = L.T("mx.lyra.notFound");
             ShowXiaomiLyraStatus();
         }
         catch (Exception error)
         {
+            if (phone is not null) A.RecordOutgoing(dlg.FileNames, phone.Name, "failed", error.Message);
             XiaomiSystemSendHint.Text = L.F("mx.lyra.failed", error.Message);
             XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Error");
             App.EngineLog("xiaomi lyra send: " + error.GetType().Name + ": " + error.Message);
@@ -961,20 +959,6 @@ public partial class SettingsWindow : Window
         {
             XiaomiSystemSendButton.IsEnabled = true;
         }
-    }
-
-    void ShowLyraProgress(XiaomiLyraSendProgress update, string phone)
-    {
-        XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
-        if (update.State == XiaomiLyraSendState.Complete) return;
-        XiaomiSystemSendHint.Text = update.State switch
-        {
-            XiaomiLyraSendState.WaitingForPhone => L.F("mx.lyra.waiting", phone),
-            XiaomiLyraSendState.Transferring => L.F(
-                "mx.lyra.progress", update.Name,
-                update.Total > 0 ? update.Done * 100 / update.Total : 0),
-            _ => XiaomiSystemSendHint.Text,
-        };
     }
 
     sealed class DefaultChoice(DefaultTarget target)
@@ -1149,10 +1133,11 @@ public partial class SettingsWindow : Window
     {
         MtaOn = MtaOnBox.IsChecked == true,
         LocalSendOn = LocalSendOnBox.IsChecked == true,
+        XiaomiShareOn = XiaomiShareOnBox.IsChecked == true,
         Discoverable = A.Settings.Discoverable,
     };
 
-    /// <summary>The pickers list the devices in the rules and every device now on the radar.</summary>
+    /// <summary>The pickers list the devices in the rules and every relay-capable device now on the radar.</summary>
     void FillRelayChoices()
     {
         var ends = new List<RelayEnd>();
@@ -1161,7 +1146,7 @@ public partial class SettingsWindow : Window
             if (!ends.Any(x => x.Same(e))) ends.Add(e);
         }
         foreach (var r in _relayRules) { Add(r.From); Add(r.To); }
-        foreach (var d in A.Model.Devices.Where(d => !d.ForAsk).ToList()) Add(RelayEnd.FromDevice(d));
+        foreach (var d in A.Model.Devices.Where(d => !d.ForAsk && RelayEnd.Supports(d.Protocol)).ToList()) Add(RelayEnd.FromDevice(d));
         foreach (var box in new[] { RelayFromBox, RelayToBox })
         {
             var keep = (box.SelectedItem as RelayChoice)?.End;

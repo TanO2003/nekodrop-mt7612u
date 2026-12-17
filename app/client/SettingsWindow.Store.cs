@@ -194,13 +194,17 @@ public partial class SettingsWindow
     /// </summary>
     async Task ChangePlugins(List<string> ids, string[] op, Action? done = null, string? removed = null)
     {
-        var settings = A.Settings;
         var engines = A.Plugins.Engines.Where(e => ids.Contains(e.Manifest.Id)).ToList();
-        await Task.Run(() => { foreach (var e in engines) e.Hold(true, settings); });
+        if ((await Task.WhenAll(engines.Select(e => A.HoldPluginAsync(e, true)))).Contains(false))
+        {
+            await Task.WhenAll(engines.Select(e => A.HoldPluginAsync(e, false)));
+            ShowStoreMessage(L.T("store.failed"));
+            return;
+        }
         var (changed, error) = await Elevated(op);
         if (!changed)
         {
-            await Task.Run(() => { foreach (var e in engines) e.Hold(false, settings); });
+            await Task.WhenAll(engines.Select(e => A.HoldPluginAsync(e, false)));
             ShowStoreMessage(error ?? L.T("store.failed"));
             return;
         }
@@ -831,7 +835,7 @@ public partial class SettingsWindow
                 ? pick.FileName
                 : StoreCatalog.Pack(Path.GetDirectoryName(pick.FileName)!, outFolder);
             var m = PluginInstaller.ReadManifest(package);
-            if (m.Api < PluginManifest.CurrentApi) { ShowOnlineMessage(L.F("store.submit.needApi", PluginManifest.CurrentApi)); return; }
+            if (m.Api < PluginManifest.MinStoreApi) { ShowOnlineMessage(L.F("store.submit.needApi", PluginManifest.MinStoreApi)); return; }
             var sha = PluginInstaller.Sha256(package);
             // GitHub takes .zip attachments, not .nekoplugin.
             Directory.CreateDirectory(outFolder);

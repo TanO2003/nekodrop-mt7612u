@@ -50,11 +50,11 @@ It also works without nekodrop installed, to see your card model and whether it'
 | Situation | How to get it |
 |---|---|
 | Apple ID sign-in fails | Settings → Accounts → **Export sign-in log…** (redacted) |
-| An Android phone isn't found (Android Share) | Settings → Sharing & relay → **Scan & export BLE diagnostics…** (redacted) |
+| An OPPO / OnePlus / realme phone isn't found (OPPO Share) | Settings → Sharing & relay → **Scan & export BLE diagnostics…** (redacted) |
 | One-click restore failed | `C:\ProgramData\nekodrop\restore.log` |
 | Installation failed | `C:\ProgramData\nekodrop\install.log` |
 
-Normally the diagnostic report already includes the service, radio, AirDrop engine, install and restore logs, so you don't need to hunt for them.
+Normally the diagnostic report already includes the service, radio, transfer engine (including Bluetooth advertise/pause/resume events and third-party module logs), install and restore logs, so you don't need to hunt for them. Since v3.1.7, errors such as port conflicts also name the protocol that failed instead of attributing everything to AirDrop ([#481](https://github.com/zheznanohana/nekodrop/issues/481), [#489](https://github.com/zheznanohana/nekodrop/issues/489)).
 
 ## What these two log lines mean
 

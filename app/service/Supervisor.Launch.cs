@@ -72,7 +72,6 @@ public sealed partial class Supervisor
             _earlyFirmwareError = false;
             // A scan the old radio never finished must not block auto-connect forever (Codex review #29).
             _scanBusy = false;
-            _radioScanning = false;
             _wantBootScan = false;
             _mtkBackgroundScanSsid = null;
             _channelOpen = false;
@@ -87,15 +86,19 @@ public sealed partial class Supervisor
         Publish();
         try
         {
-            if (!KillDaemons() && UsesUsbOnly)
-                throw new InvalidOperationException("USB AirDrop did not stop cleanly");
-            if (UsesUsbOnly) return LaunchMt76x2uUsbLocked(channel, epoch, gen);
+            if (!KillDaemons() && Chip.Traits.FinishScanBeforeStop)
+            {
+                // A relaunch after a failed MT792x reset can leave the radio
+                // hearing nothing. Let Windows recover the card first.
+                if (epoch == Volatile.Read(ref _wifiEpoch))
+                    Stop("MT792x radio shutdown failed", giveBack: true, background: true, resetCard: true);
+                return false;
+            }
+            lock (_lock) _radioScanning = false;
             string? staConf = null;
             Guid? stationTapId = null;
             Wlan.Network? stationNet = null;
-            var kernel = KernelDriver;
-            lock (_lock) _windowsOwnsStation = kernel;
-            if (!kernel && EffectiveMode() == NetMode.Concurrent)
+            if (EffectiveMode() == NetMode.Concurrent)
             {
                 var why = "";
                 var card = Card.Find();
@@ -153,6 +156,15 @@ public sealed partial class Supervisor
                         if (fresh is null && !Wlan.IsConnecting(nativeInterface)) break;
                     }
                 }
+                // Windows is on a network the station can never join (802.1X, WEP): taking the
+                // card left the whole PC offline (#352).
+                if (fresh is not null && Wlan.Unjoinable(fresh) is { } unjoinable)
+                {
+                    Say($"Wi-Fi: {why}; Windows keeps the card and AirDrop runs on demand");
+                    lock (_lock) { _fallbackReason = unjoinable; _wanted = false; State = RadioState.Off; }
+                    Publish();
+                    return false;
+                }
                 if (fresh is not null)
                 {
                     lock (_lock) { _net = fresh; _joinOrigin = JoinOrigin.Inherited; _pendingManualSuccess = null; }
@@ -205,15 +217,12 @@ public sealed partial class Supervisor
                     lock (_lock) _wifi = notConnected ? "" : "unsupported: " + why;
                 }
             }
-            // With nekodrop-wlan.sys the card stays where it is: Windows runs
-            // the station, the radio only drives AWDL through the driver.
             // Stop may have run meanwhile: never take the card or start a radio for it (Codex review #10).
             if (!_wanted || gen != Volatile.Read(ref _launchGen)) return false;
             lock (_lock) _vendorDriverReturned = false;
-            if (!kernel) TakeCard();
-            else if (Card.Find() is { } kc) { _profile = kc.Profile; _caps = kc.Profile.Capabilities; _takenCard = kc; }
+            TakeCard();
             if (!_wanted || gen != Volatile.Read(ref _launchGen)) return false;
-            if (!kernel && EffectiveMode() == NetMode.Concurrent) EnsureTapMac();
+            if (EffectiveMode() == NetMode.Concurrent) EnsureTapMac();
             if (ReleaseStationTap(keep: stationTapId) is { Length: > 0 } tapError)
                 Say("Wi-Fi: could not release the previous TAP address: " + tapError);
             CardCatalog.RadioLaunch launch;
@@ -229,7 +238,9 @@ public sealed partial class Supervisor
                 // The radio counts AWDL frames from 0 again; without this a restart
                 // hid every frame until the old count was passed (#186).
                 _rxAwdl = 0;
-                launch = CardCatalog.BuildRadioLaunch(_profile, channel, kernel, _cfg.Country, staConf, true, _cfg.FastUnlock,
+                _rxToUs = 0;
+                _connectedAt = DateTime.MaxValue;
+                launch = CardCatalog.BuildRadioLaunch(_profile, channel, _cfg.Country, staConf, true, _cfg.FastUnlock,
                     _cfg.CoexPlan, btCoexBalanced: true, highThroughput: _cfg.HighThroughput,
                     ax201SofChannel149Test20MHz: _cfg.Ax201SofChannel149Test20MHz ?? true);
                 _runningStation = stationNet;
@@ -240,7 +251,7 @@ public sealed partial class Supervisor
                 }
                 _runningJoinOrigin = ReferenceEquals(stationNet, _net) ? _joinOrigin : JoinOrigin.Inherited;
                 _runningUserChose = _userChose;
-                radio = _radio = Spawn(Path.Combine(_root, "radio", launch.ExeName), launch.Args, line => OnRadioLine(line, gen));
+                radio = _radio = Spawn(launch.ExePath ?? Path.Combine(_root, "radio", launch.ExeName), launch.Args, line => OnRadioLine(line, gen));
                 if (channel == requestedChannel) commitChannelMove?.Invoke();
             }
             lock (_lock)
@@ -338,7 +349,6 @@ public sealed partial class Supervisor
     {
         string exe = Path.Combine(_root, "awdl", "awdld.exe");
         string[] args = ["-c", channel.ToString()];
-        if (UsesUsbOnly) args = [.. args, "-s", "1", "-j", "400"];
         if (_awdlHe80)
         {
             if (AwdldTakesHighThroughput(exe)) args = ["-c", channel.ToString(), "-H", "-M", "1500"];
@@ -350,12 +360,16 @@ public sealed partial class Supervisor
             if (AwdldTakesFixedAddress(exe)) args = [.. args, "-a", StableAwdlMac()];
             else Say("awdld does not take -a (built from source?): the AWDL address changes every run");
         }
-        _awdld = Spawn(exe, args, OnAwdldLine, UsesUsbOnly ? psi =>
+        if (!_caps.SupportsHotMacRotation)
         {
-            psi.Environment.Remove("AWDL_CHANSEQ");
-            psi.Environment.Remove("AWDL_FOLLOW_MASTER_SEQ");
-            psi.Environment["AWDL_FIXED_CHANNEL_DISCOVERY"] = "1";
-        } : null);
+            if (AwdldTakesNoRotation(exe)) args = [.. args, "-R"];
+            else Say("awdld does not take -R (built from source?): hot MAC rotation cannot be disabled");
+        }
+        _awdldRxData = -1;
+        _awdldUnicastRx = -1;
+        var awdld = Spawn(exe, args, OnAwdldLine);
+        _awdld = awdld;
+        _ = Task.Run(() => SetAwdlMetricAsync(awdld, _cts.Token));
     }
 
     /// <summary>
@@ -440,12 +454,52 @@ public sealed partial class Supervisor
             return takes;
         }
     }
+    static bool? _awdldTakesNoRotation;
+    static readonly object _noRotationProbeLock = new();
+    static bool AwdldTakesNoRotation(string exe)
+    {
+        lock (_noRotationProbeLock)
+        {
+            if (_awdldTakesNoRotation is { } known) return known;
+            bool takes = true;
+            try
+            {
+                var info = new ProcessStartInfo(exe, "-R -Z")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using var probe = Process.Start(info);
+                if (probe is not null)
+                {
+                    var err = probe.StandardError.ReadToEndAsync();
+                    var outp = probe.StandardOutput.ReadToEndAsync();
+                    if (!probe.WaitForExit(2000))
+                    {
+                        try { probe.Kill(true); } catch (Exception) { }
+                    }
+                    string said = err.GetAwaiter().GetResult() + outp.GetAwaiter().GetResult();
+                    /* -Z is a deliberately unknown option, so every awdld prints
+                     * "option -- Z"; only "option -- R" says the flag is missing. */
+                    takes = !said.Contains("option -- R", StringComparison.Ordinal);
+                }
+            }
+            catch (Exception) { }
+            _awdldTakesNoRotation = takes;
+            return takes;
+        }
+    }
     static bool? _awdldTakesHighThroughput;
 
     void TakeCard()
     {
-        if (UsesUsbOnly) throw new InvalidOperationException("PCI takeover is disabled in USB mode");
-        var card = Card.Find() ?? throw new InvalidOperationException(
+        var card = Card.Find();
+        // A power cycle while taken leaves a Realtek USB adapter in driver-CD mode
+        // with no vendor driver to switch it; eject it back before giving up.
+        if (card is null && Card.SwitchRealtekCdMode()) card = Card.Find();
+        if (card is null) throw new InvalidOperationException(
             "no supported Wi-Fi card found (Settings > Wi-Fi card lets you choose the model by hand)");
         _takenCard = card;
         if (Card.PendingBind(card.HardwareId) is not null)
@@ -453,7 +507,8 @@ public sealed partial class Supervisor
         _profile = card.Profile;
         _cardLabel = $"{card.Profile.VendorName} {card.Profile.FamilyName}";
         _caps = card.Profile.Capabilities;
-        if (card.Started && Card.TakenByProxy(card)) return;
+        if (card.Profile.Bus == CardCatalog.UsbBus && string.IsNullOrEmpty(card.Profile.ProxyInfName)) return;
+        if (card.Started && Card.TakenByOurProxy(card)) return;
         // Only the vendor's INF is the one to give the card back to, never the proxy's (issue #12).
         // Not checked against the vendor's provider names: OEM repackages of
         // Intel's driver carry other names, and refusing them would leave the
@@ -471,6 +526,9 @@ public sealed partial class Supervisor
             WlanBackup.Save(Say, card);
             // A static IPv4 setup is kept by interface GUID too (#225).
             if (card.NetworkInterfaceId is Guid wifi) WlanIpv4.Save(Say, wifi);
+            // So are its wake settings (#412). Mostly copied at boot and after each
+            // hand-back; this late copy only catches changes made in between.
+            _ = Task.Run(() => WlanWake.Save(Say, card.InstanceId));
             if (_windowsRadioBeforeTake is not { } saved ||
                 !string.Equals(saved.InstanceId, card.InstanceId, StringComparison.OrdinalIgnoreCase))
             {
@@ -513,7 +571,7 @@ public sealed partial class Supervisor
         throw new CardBindException($"the register proxy was bound but did not start ({state})", new TimeoutException());
     }
 
-    Process Spawn(string exe, IEnumerable<string> args, Action<string> onLine, Action<ProcessStartInfo>? configure = null)
+    Process Spawn(string exe, IEnumerable<string> args, Action<string> onLine)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -525,7 +583,6 @@ public sealed partial class Supervisor
             WorkingDirectory = Path.GetDirectoryName(exe)!,
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
-        configure?.Invoke(psi);
         var p = Process.Start(psi) ?? throw new InvalidOperationException("cannot start " + exe);
         p.ErrorDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
         p.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
@@ -554,11 +611,9 @@ public sealed partial class Supervisor
     }
 
     /// <summary>
-    /// MT7921/MT7922 (#284, #66): a Wi-Fi scan retunes the card off the AWDL channel with
-    /// DPD bypassed. Stopping the radio in the middle of one ("could not tune to channel N",
-    /// then the WFSYS reset) left the card hearing nothing afterwards: 0 frames in every later
-    /// start, and Windows' own driver could not find networks either. Let a running scan end
-    /// (about 12 s at most) before the radio is told to quit.
+    /// MT7921/MT7922 (#284, #66): wait for the current scan to collect its results and
+    /// return to the AWDL channel before telling the radio to quit. If a scan starts
+    /// after this check, the radio still completes its current command and returns home.
     /// </summary>
     void WaitForRadioScan(TimeSpan limit)
     {
@@ -583,10 +638,12 @@ public sealed partial class Supervisor
 
     bool KillDaemons()
     {
-        if (UsesUsbOnly) return StopUsbDaemons();
         bool clean = true;
-        if (Chip.Traits.FinishScanBeforeStop) WaitForRadioScan(TimeSpan.FromSeconds(15));
-        foreach (var p in new[] { _awdld, _radio })
+        // Keep the AWDL client alive until mtkradio finishes its last MCU
+        // command, returns from a scan, and resets the card.
+        var mtk = Chip.Traits.FinishScanBeforeStop;
+        if (mtk) WaitForRadioScan(TimeSpan.FromSeconds(15));
+        foreach (var p in mtk ? new[] { _radio, _awdld } : new[] { _awdld, _radio })
         {
             try
             {
@@ -611,14 +668,18 @@ public sealed partial class Supervisor
                             p.StandardInput.Close();
                         }
                         catch (Exception) { }
-                        if (p.WaitForExit(6000))
+                        int timeoutMs = mtk ? 12000 : 6000;
+                        if (p.WaitForExit(timeoutMs))
                         {
-                            if (ReferenceEquals(p, _radio) && stop == RadioStop.QuitCheckExit)
-                                clean &= p.ExitCode == 0;
+                            if (stop == RadioStop.QuitCheckExit && p.ExitCode != 0)
+                            {
+                                clean = false;
+                                Say($"WARNING: {_profile.Chip} radio shutdown reported exit code {p.ExitCode}");
+                            }
                             continue;
                         }
                         clean = false;
-                        Say($"WARNING: {_profile.Chip} radio did not exit within 6 s after quit; forcing termination");
+                        Say($"WARNING: {_profile.Chip} radio did not exit within {timeoutMs / 1000} s after quit; forcing termination");
                     }
                     // winawdl_radio exits on its own once _awdld drops the pipe client:
                     // give it a moment to finish StopRxLoop() and HAXI DMA quiesce.
@@ -643,7 +704,9 @@ public sealed partial class Supervisor
             }
             catch (InvalidOperationException) { if (ReferenceEquals(p, _radio)) clean = false; }
         }
-        _awdld = _radio = null;
+        // Not disposed: the watchdog reads HasExited on its own snapshot of these,
+        // which throws on a disposed Process and would end the watchdog for good.
+        lock (_lock) _awdld = _radio = null;
         return clean;
     }
 }

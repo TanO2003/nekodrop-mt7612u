@@ -27,6 +27,9 @@ public enum ChipKind
     Iwx,
     /// <summary>Realtek RTL8852CE / RTL8852BE: winawdl's devourer radio, nekodrop-radio-rtl.exe. Monitor and inject only.</summary>
     Rtl8852,
+    /// <summary>Realtek RTL8832CU (USB, C8852C die): the same devourer radio over WinUSB,
+    /// nekodrop-radio-rtl.exe --usb vid:pid. Monitor and inject only.</summary>
+    Rtl8852Usb,
     /// <summary>Realtek RTL8922AE: nekodrop-radio-rtw89.exe (rtw89radio/). Monitor and inject only.</summary>
     Rtw89,
     /// <summary>MediaTek MT7902: nekodrop-radio-mt.exe (mtradio/, from Linux mt76), 5 GHz host station.</summary>
@@ -42,7 +45,6 @@ public enum ChipKind
 /// <summary>What a card's start needs. Chip modules adapt it; the vendor backend turns it into a command line.</summary>
 /// <param name="Profile">the card (CardCatalog): IDs, capabilities, and RadioFamily when chosen by hand</param>
 /// <param name="Channel">the AWDL channel to start on (6, 44 or 149)</param>
-/// <param name="Kernel">nekodrop-wlan.sys owns the card (Intel only)</param>
 /// <param name="Country">two letters learned from a peer or a network, "" if none</param>
 /// <param name="StaConf">the Wi-Fi station's config file (Concurrent mode), or null</param>
 /// <param name="Aggregate">A-MPDU sending (always true from the service since 0.1.35)</param>
@@ -51,7 +53,7 @@ public enum ChipKind
 /// <param name="BtCoexBalanced">balanced Bluetooth coexistence (always true from the service since 0.1.37)</param>
 /// <param name="HighThroughput">the high-throughput setting (radio --he80, awdld -H)</param>
 /// <param name="Ax201SofNarrow149">AX201 SoF/HR2 runs channel 149 at 20 MHz (on unless opted out)</param>
-public sealed record RadioStart(AdapterProfile Profile, int Channel, bool Kernel, string Country, string? StaConf,
+public sealed record RadioStart(AdapterProfile Profile, int Channel, string Country, string? StaConf,
                                 bool Aggregate, bool FastUnlock, bool CoexPlan = false, bool BtCoexBalanced = false,
                                 bool HighThroughput = false, bool Ax201SofNarrow149 = false)
 {
@@ -75,7 +77,7 @@ public enum RadioOptions
     CoexPlan = 2,
     /// <summary>radio --he80 and awdld -H -M 1500</summary>
     HighThroughput = 4,
-    /// <summary>sta.conf ba=1 (Intel only; the MediaTek stations always have it) and tap_writers=2 (every station)</summary>
+    /// <summary>sta.conf ba=1 (Intel only; the MediaTek stations always have it) and tap_writers=1 (every station)</summary>
     DataPlaneAccel = 8,
     /// <summary>sta.conf he=1 (Intel station only; the MediaTek stations are not Wi-Fi 6 capable)</summary>
     StationWifi6 = 16,
@@ -154,6 +156,11 @@ public interface IVendorBackend
     RadioVendor Vendor { get; }
     /// <summary>PCI vendor ID ("8086").</summary>
     string VendorId { get; }
+    /// <summary>PCI vendor IDs of adapters shipping this vendor's chips (e.g. ITTIM "0B48" for MT7922).</summary>
+    IReadOnlyList<string> PciVendorIds => [VendorId];
+    /// <summary>USB vendor IDs of the adapters this vendor's chips ship in: the brand's VID
+    /// ("2357" for TP-Link), which is not the chip maker's PCI vendor ID.</summary>
+    IReadOnlyList<string> UsbVendorIds => [];
     IReadOnlyList<IChipModule> Chips { get; }
     /// <summary>Its command line. Pass only options the daemon accepts: unknown ones make it exit with status 2.</summary>
     IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s);
@@ -172,7 +179,7 @@ public static class RadioBackends
     public static RadioVendor VendorOf(ChipKind chip) => chip switch
     {
         ChipKind.Iwx => RadioVendor.Intel,
-        ChipKind.Rtl8852 or ChipKind.Rtw89 => RadioVendor.Realtek,
+        ChipKind.Rtl8852 or ChipKind.Rtl8852Usb or ChipKind.Rtw89 => RadioVendor.Realtek,
         ChipKind.Mt7902 or ChipKind.Mt7925 or ChipKind.Mt792x or ChipKind.Mt7927 => RadioVendor.MediaTek,
         _ => throw new NotSupportedException($"no vendor for chip {chip}"),
     };
@@ -183,8 +190,8 @@ public static class RadioBackends
     public static IChipModule Chip(ChipKind chip) =>
         Vendor(chip).Chips.FirstOrDefault(c => c.Kind == chip) ?? throw new NotSupportedException($"no chip module for {chip}");
 
-    /// <summary>The chip module of a card.</summary>
-    public static IChipModule Module(this AdapterProfile profile) => Chip(profile.Chip);
+    /// <summary>The chip module of a card (NPP-Radio v1 plugin module or built-in chip).</summary>
+    public static IChipModule Module(this AdapterProfile profile) => profile.PluginModule ?? Chip(profile.Chip);
 
     /// <summary>Which vendor backends exist so far (self-test: only the detected vendor's).</summary>
     public static IEnumerable<RadioVendor> LoadedVendors => Vendors.Where(v => v.Value.IsValueCreated).Select(v => v.Key);
