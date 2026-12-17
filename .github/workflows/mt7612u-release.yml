@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'TanO2003/nekodrop-mt7612u' && github.ref == 'refs/heads/main'
+    if: github.repository == 'TanO2003/nekodrop-mt7612u' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/integration/usb-v3')
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.merge.outputs.build }}
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: merge
@@ -51,7 +51,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,13 +95,14 @@ jobs:
           BUILD_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           .\scripts\fetch-deps.ps1
-          .\scripts\build-installer.ps1 -UsbOnly -ReleaseVersion $env:BUILD_VERSION
+          python scripts/stamp-usb.py $env:BUILD_VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\scripts\build-installer.ps1 -ClientBackend rust
           $installer = "build\nekodrop-$env:BUILD_VERSION-setup.exe"
-          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'USB installer was not built' }
-          $status = & .\build\stage\NekoDropService.exe --status
-          if ($LASTEXITCODE -or ($status -join "`n") -notmatch 'MT7612U') { throw 'Service is not the USB-only build' }
-          $test = Start-Process .\build\stage\nekodrop.exe -ArgumentList '--update-selftest' -WindowStyle Hidden -Wait -PassThru
-          if ($test.ExitCode) { throw "Fork updater self-test exited $($test.ExitCode)" }
+          if (!(Test-Path $installer) -or !(Test-Path build\stage\mt7612u-usb-only)) { throw 'Missing USB installer' }
+          $info = & .\build\stage\radio\nekodrop-radio-mt76x2u.exe --check
+          if ($LASTEXITCODE -or "$info" -notmatch '0e8d:7612') { throw 'Wrong radio' }
+          if ((Get-ChildItem build\stage\radio\*.exe).Count -ne 1) { throw 'Unexpected PCI radio' }
           Get-FileHash -LiteralPath $installer -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
@@ -110,6 +111,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:

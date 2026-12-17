@@ -51,6 +51,7 @@ pub const fn vendor_of(chip: ChipKind) -> Option<RadioVendor> {
         ChipKind::Mt7902 | ChipKind::Mt7925 | ChipKind::Mt792x | ChipKind::Mt7927 => {
             Some(RadioVendor::MediaTek)
         }
+        ChipKind::Mt7612Usb => Some(RadioVendor::MediaTek),
         ChipKind::Plugin => None,
     }
 }
@@ -322,6 +323,11 @@ pub fn chip_traits(chip: ChipKind) -> ChipTraits {
             reports_firmware_mac: true,
             ..Default::default()
         },
+        ChipKind::Mt7612Usb => ChipTraits {
+            stop: RadioStop::QuitCheckExit,
+            passive_channel_fallback: false,
+            ..Default::default()
+        },
         ChipKind::Plugin => ChipTraits::default(),
     }
 }
@@ -334,6 +340,7 @@ pub const fn chip_exe_name(chip: ChipKind) -> &'static str {
         ChipKind::Rtw89 => "nekodrop-radio-rtw89.exe",
         ChipKind::Mt7902 | ChipKind::Mt7925 | ChipKind::Mt7927 => "nekodrop-radio-mt.exe",
         ChipKind::Mt792x => "nekodrop-radio-mtk.exe",
+        ChipKind::Mt7612Usb => "nekodrop-radio-mt76x2u.exe",
         ChipKind::Plugin => "",
     }
 }
@@ -429,6 +436,7 @@ pub fn supported_options(profile: &AdapterProfile) -> RadioOptions {
         ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => {
             RadioOptions::HIGH_THROUGHPUT
         }
+        ChipKind::Mt7612Usb => RadioOptions::NONE,
         ChipKind::Plugin => {
             let mut opts = RadioOptions::NONE;
             if caps.supports_concurrent_wifi {
@@ -556,6 +564,12 @@ pub fn build_radio_launch(start: &RadioStart) -> RadioLaunch {
                 args.push(c.to_string());
             }
         }
+        ChipKind::Mt7612Usb => return RadioLaunch {
+            exe_name,
+            args: vec![adapted.channel.to_string(), "--width".into(), "20".into(), "--service".into()],
+            awdl_he80_override: Some(false),
+            exe_path: None,
+        },
         ChipKind::Plugin => {
             if let Some(meta) = &adapted.profile.plugin_launch {
                 exe_name = Path::new(&meta.exe)

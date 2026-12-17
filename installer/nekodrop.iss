@@ -7,7 +7,7 @@
 
 [Setup]
 AppId={{6C1F2E7A-4B8E-4E57-9C61-5E2B1D0A9F31}
-AppName=nekodrop
+AppName=nekodrop MT7612U USB
 AppVersion={#AppVersion}
 AppPublisher=nekodrop project
 DefaultDirName={autopf}\nekodrop
@@ -47,7 +47,7 @@ ServiceDisabled=nekodrop was updated. AirDrop is paused because its Windows serv
 zh.ServiceDisabled=nekodrop 已更新。Windows 服务仍处于禁用状态，AirDrop 暂停使用。%n%n如需恢复，请在 Windows「服务」中把 nekodrop AirDrop 的启动类型改为「自动」并启动。
 zht.ServiceDisabled=nekodrop 已更新。Windows 服務仍處於停用狀態，AirDrop 暫停使用。%n%n如需恢復，請在 Windows「服務」中把 nekodrop AirDrop 的啟動類型改為「自動」並啟動。
 zh.Installing=正在安装驱动、TAP 网卡、防火墙规则和 nekodrop 服务（约需 1 分钟）…
-en.Installing=Installing the driver, TAP adapter, firewall rules and the nekodrop service (about a minute)…
+en.Installing=Installing MT7612U firmware, firewall rules and the nekodrop service (about a minute)…
 zh.Failed=nekodrop 的系统组件没有装好：%n%n%1%n%n完整日志：%2
 en.Failed=nekodrop's system parts did not install:%n%n%1%n%nFull log: %2
 zh.StartNow=启动 nekodrop

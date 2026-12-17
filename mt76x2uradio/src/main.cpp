@@ -565,5 +565,14 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "usage: nekodrop-radio-mt76x2u <channel> [--width 20]\n");
     return 2;
   }
+  if (argc == 5 && std::strcmp(argv[4], "--service") == 0) {
+    std::thread([] {
+      char line[64];
+      while (std::fgets(line, sizeof line, stdin)) {
+        if (std::strncmp(line, "quit", 4) == 0) break;
+      }
+      g_stop.store(true);
+    }).detach();
+  }
   return run(static_cast<uint8_t>(channel), width);
 }

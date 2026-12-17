@@ -188,7 +188,7 @@ impl SupervisorInner {
         }
         if !radio
             || self.state == RadioState::On && !awdl
-            || self.state == RadioState::Starting && age(now, self.started_at) > seconds(60)
+            || self.state == RadioState::Starting && age(now, self.started_at) > seconds(150)
         {
             self.fault(
                 if !radio {
@@ -255,6 +255,7 @@ impl SupervisorInner {
             }
             if let Some((ch, t)) = self.rt.peer {
                 if ch != self.channel
+                    && !self.active_profile.as_ref().is_some_and(|p| p.chip == crate::card_catalog::ChipKind::Mt7612Usb)
                     && AwdlChannelPolicy::channel_move_ready(
                         matches!(self.channel, 44 | 149),
                         age(now, self.last_data),
@@ -605,7 +606,7 @@ impl Supervisor {
             need && radio
                 && !awdl
                 && (s.state == RadioState::On
-                    || s.state == RadioState::Starting && age(now, s.started_at) >= seconds(10))
+                    || s.state == RadioState::Starting && age(now, s.started_at) >= seconds(150))
                 && s.rt.switch.is_none()
                 && !s.rt.retained
                 && s.rt.retry_at.is_none()

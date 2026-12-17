@@ -1065,52 +1065,13 @@ function Step($what, [scriptblock]$do) {
   if (-not $DryRun) { & $do }
 }
 
-$pnpAll = @(Get-PnpDevice -PresentOnly)
-$supportedCards = @($pnpAll | Where-Object { Test-SupportedWifiCard $_ })
-if (-not $supportedCards.Count) {
-  $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
-  if ($cnviWifi7) { throw (Format-CnviWifi7Message $cnviWifi7) }
-  $unportedBe211 = $pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName } | Select-Object -First 1
-  if ($unportedBe211) {
-    throw $Be211UnsupportedMessage
-  }
-  # Naming the cards is a courtesy: if reading the adapters or formatting
-  # fails, the refusal is still made, with the earlier one-line message.
-  $refusal = $null
-  try {
-    $adapters = @()
-    try { $adapters = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop) } catch { }
-    $refusal = Format-UnsupportedCardMessage (Select-WirelessDevices $pnpAll $adapters)
-  } catch { }
-  if (-not $refusal) { $refusal = $NoSupportedCard }
-  throw $refusal
+$usb = Get-PnpDevice -PresentOnly | Where-Object {
+  $_.InstanceId -match '^USB\\VID_0E8D&PID_7612\\' -and $_.Status -eq 'OK' -and
+  (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service).Data -eq 'WinUSB'
 }
-
-# Verify in staging before stopping the installed service or replacing any binary.
-if ($hasUnified) {
-Step 'fetch Wi-Fi firmware matching this PC (SHA-256 verified)' {
-  $fwDest = Join-Path $Source 'radio\firmware'
-  $fwCache = Join-Path $Target 'radio\firmware'
-  $deviceArgs = @()
-  foreach ($card in $supportedCards) {
-    $c = Classify-WifiCard $card.InstanceId $card.FriendlyName
-    if ($c.VendorId -and $c.DeviceId) {
-      $deviceArgs += '--device'
-      $deviceArgs += "$($c.VendorId):$($c.DeviceId)"
-    }
-  }
-  if ($deviceArgs.Count) {
-    $engine = Join-Path $Source 'nekodrop-engine.exe'
-    $fwArgs = @('fetch-firmware', '--dest', $fwDest) + $deviceArgs
-    if (Test-Path -LiteralPath $fwCache -PathType Container) {
-      $fwArgs += @('--cache', $fwCache)
-    }
-    & $engine cli @fwArgs | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-      throw "failed to download Wi-Fi firmware for this PC (exit $LASTEXITCODE). Check your internet connection or use an installer built with -BundleFirmware."
-    }
-  }
-}
+if (-not $usb) { throw 'Connect MT7612U USB 0E8D:7612 with WinUSB before installing.' }
+foreach ($file in 'nekodrop-radio-mt76x2u.exe','libusb-1.0.dll','firmware\mt7662.bin','firmware\mt7662_rom_patch.bin') {
+  if (!(Test-Path -LiteralPath "$Source\radio\$file" -PathType Leaf)) { throw "Missing USB payload: $file" }
 }
 
 'Files'
@@ -1240,136 +1201,7 @@ Step "copy to $Target" {
 }
 
 'Driver'
-$driver = Join-Path $Target 'driver'
-# The WinUSB package for the USB adapters. Optional in the stage: a PCI-only
-# installer carries just the register proxy.
-$winusbInf = Join-Path $driver 'nekodrop_winusb.inf'
-$hasWinusb = Test-Path -LiteralPath $winusbInf
-# A PC whose only supported card is the USB adapter cannot run without it.
-if (-not $hasWinusb) {
-  $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_2357&PID_0150(?=&|\\|$)' }).Count
-  $pciPresent = [bool]@($pnpAll | Where-Object { (Test-SupportedWifiCard $_) -and "$($_.InstanceId)" -match '^PCI\\' }).Count
-  if ($usbPresent -and -not $pciPresent) {
-    throw 'The TP-Link RTL8832CU USB adapter needs the WinUSB driver package (driver\nekodrop_winusb.inf), which this installer does not carry. Rebuild the installer with scripts\build-installer.ps1.'
-  }
-}
-# signtool.exe with its output captured. Under $ErrorActionPreference = 'Stop',
-# Windows PowerShell 5.1 turns a native program's stderr line into a terminating
-# error when it is redirected (2>&1), so a verify that merely fails would abort
-# the install (#73); here a failure is an exit code to look at.
-function Invoke-SignTool([string]$Tool, [string[]]$Arguments) {
-  $ErrorActionPreference = 'Continue'
-  $output = @(& $Tool @Arguments 2>&1 | ForEach-Object { "$_" })
-  [pscustomobject]@{ Exit = $LASTEXITCODE; Output = ($output -join ' ').Trim() }
-}
-Step 'sign the driver packages (register proxy, WinUSB) with a certificate made and trusted on this PC' {
-  foreach ($store in $TrustStores) {
-    Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item
-  }
-  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $CertSubject `
-            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable `
-            -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(10)
-  try {
-    $public = Join-Path $driver 'nekodrop-signing.cer'
-    Export-Certificate -Cert $cert -FilePath $public | Out-Null
-    foreach ($store in $TrustStores) { Import-Certificate -FilePath $public -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
-    # Run signtool from the stage folder so its SDK DLLs do not stay in $Target.
-    $signtool = Join-Path $Source 'shell\signtool.exe'
-    $driverFiles = @('winawdl_regproxy.cat', 'winawdl_regproxy.dll')
-    # WinUSB ships no custom DLL, so only its catalog is signed.
-    if ($hasWinusb) { $driverFiles += 'nekodrop_winusb.cat' }
-    foreach ($file in $driverFiles) {
-      $full = Join-Path $driver $file
-      # Windows 11 25H2 (build 26200.9974+) makes Set-AuthenticodeSignature fail in
-      # two ways although signtool.exe signs the same files cleanly (#73): it returns
-      # UnknownError 0xC0000225 for the .cat, and for the .dll it throws ("hash
-      # algorithm not supported") instead of returning. Both go to signtool.
-      $primary = $null
-      try {
-        $r = Set-AuthenticodeSignature -FilePath $full -Certificate $cert -HashAlgorithm SHA256 -ErrorAction Stop
-        if ($r.Status -ne 'Valid' -or $r.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
-          $primary = "$($r.Status): $($r.StatusMessage)"
-        }
-      } catch {
-        $primary = $_.Exception.Message
-      }
-      if ($null -eq $primary) { continue }
-      if (-not (Test-Path -LiteralPath $signtool)) { throw "$file could not be signed: $primary" }
-      "    Set-AuthenticodeSignature failed on $file ($primary); retrying with signtool.exe"
-      # The failed cmdlet may have left the file half-written: sign the shipped copy.
-      $original = Join-Path $Source "driver\$file"
-      if ((Test-Path -LiteralPath $original) -and (Resolve-Path -LiteralPath $original).Path -ne (Resolve-Path -LiteralPath $full).Path) {
-        Copy-Item -LiteralPath $original -Destination $full -Force
-      }
-      $st = Invoke-SignTool $signtool @('sign', '/fd', 'SHA256', '/s', 'My', '/sha1', $cert.Thumbprint, $full)
-      $stExit = $st.Exit
-      $v = Get-AuthenticodeSignature -FilePath $full
-      $stVerified = $false
-      if ($stExit -eq 0 -and $v.SignerCertificate.Thumbprint -eq $cert.Thumbprint) {
-        if ($v.Status -eq 'Valid') {
-          $stVerified = $true
-        } else {
-          if ((Invoke-SignTool $signtool @('verify', '/pa', '/q', $full)).Exit -eq 0) { $stVerified = $true }
-        }
-      }
-      if ($stVerified) { "    $file signed with signtool.exe and verified"; continue }
-      throw "$file could not be signed: Set-AuthenticodeSignature=$primary; signtool (exit $stExit, verify=$($v.Status)): $($st.Output)"
-    }
-    # For the log: the DLL and INF match the signed catalog (pnputil checks it too).
-    if (Test-Path -LiteralPath $signtool) {
-      $cat = Join-Path $driver 'winawdl_regproxy.cat'
-      foreach ($file in 'winawdl_regproxy.dll', 'winawdl_regproxy.inf') {
-        $check = Invoke-SignTool $signtool @('verify', '/pa', '/q', '/c', $cat, (Join-Path $driver $file))
-        if ($check.Exit -ne 0) { "    note: signtool could not match $file to the catalog (exit $($check.Exit))" }
-      }
-      if ($hasWinusb) {
-        $wcat = Join-Path $driver 'nekodrop_winusb.cat'
-        $check = Invoke-SignTool $signtool @('verify', '/pa', '/q', '/c', $wcat, $winusbInf)
-        if ($check.Exit -ne 0) { "    note: signtool could not match nekodrop_winusb.inf to the catalog (exit $($check.Exit))" }
-      }
-    }
-    # The Explorer menu's sparse package (Windows 11 first level), same certificate.
-    # Not fatal: the classic menu under "Show more options" works without it.
-    $msix = Join-Path $Target 'shell\nekodrop-shell.msix'
-    # An earlier registration was signed by the certificate just replaced: drop it,
-    # each user's client registers the new one at its next start.
-    Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
-    if ((Test-Path $msix) -and (Test-Path $signtool)) {
-      & $signtool sign /q /fd SHA256 /s My /sha1 $cert.Thumbprint $msix
-      if ($LASTEXITCODE -ne 0) { "    the Explorer menu package could not be signed ($LASTEXITCODE)" }
-    }
-  } finally {
-    Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
-  }
-}
-Step 'add the driver packages to the store (binds nothing)' {
-  $pnputil = if (-not [Environment]::Is64BitProcess -and (Test-Path "$env:WINDIR\sysnative\pnputil.exe")) {
-    "$env:WINDIR\sysnative\pnputil.exe"
-  } elseif (Test-Path "$env:WINDIR\System32\pnputil.exe") {
-    "$env:WINDIR\System32\pnputil.exe"
-  } else {
-    'pnputil.exe'
-  }
-  & $pnputil /add-driver (Join-Path $driver 'winawdl_regproxy.inf') | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the driver ($LASTEXITCODE)" }
-  # WinUSB only when the USB adapter is actually present: a PCI-only PC must not
-  # carry our USB driver in its store. The service installs it on demand when the
-  # USB card is taken (Card.Bind forces the signed INF), so skipping it here loses
-  # nothing.
-  if ($hasWinusb) {
-    $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_2357&PID_0150(?=&|\\|$)' }).Count
-    if ($usbPresent) {
-      & $pnputil /add-driver $winusbInf | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the WinUSB driver ($LASTEXITCODE)" }
-    }
-  }
-}
-
-'Network'
-Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
-  try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
-  catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
-}
+# No driver binding, local driver certificate or TAP installation for USB.
 Step 'firewall: AirDrop (link-local), OPPO Share, LocalSend, Quick Share, Huawei and Xiaomi Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   # Remove explicit Block rules for nekodrop's executables (commonly left behind
@@ -1432,7 +1264,7 @@ Step 'install NekoDropService (LocalSystem) and start it if enabled' {
   $binPathValue = "`"$exe`"$svcArgs"
   if (-not (Get-Service $Service -ErrorAction SilentlyContinue)) {
     New-Service -Name $Service -BinaryPathName $binPathValue -DisplayName 'nekodrop AirDrop' `
-      -Description 'AirDrop on the built-in Wi-Fi card: owns the card while AirDrop is on.' -StartupType Automatic | Out-Null
+      -Description 'AirDrop on a dedicated MT7612U USB adapter.' -StartupType Automatic | Out-Null
     sc.exe failure $Service reset= 86400 actions= restart/5000/restart/30000/""/0 | Out-Null
   } else {
     # Start-Service does not update the BinaryPathName of an existing service:

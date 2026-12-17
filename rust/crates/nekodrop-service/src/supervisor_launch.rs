@@ -229,15 +229,22 @@ impl Supervisor {
             s.wifi_error = "a dedicated TAP-Windows adapter was not found".into()
         }
 
-        let ch = radio_backends::chip_channel_for(
-            c.profile.chip,
-            if cfg.pin_channel != 0 {
-                cfg.pin_channel
-            } else {
-                requested
-            },
-            Some(&cfg.country),
-        );
+        let ch = if c.profile.chip == crate::card_catalog::ChipKind::Mt7612Usb {
+            match cfg.pin_channel {
+                44 | 149 => cfg.pin_channel,
+                _ => 6,
+            }
+        } else {
+            let ch = radio_backends::chip_channel_for(
+                c.profile.chip,
+                if cfg.pin_channel != 0 {
+                    cfg.pin_channel
+                } else {
+                    requested
+                },
+                Some(&cfg.country),
+            )
+        };
         let mut start = RadioStart::new(c.profile.clone(), ch);
         start.country = cfg.country;
         start.sta_conf = sta;

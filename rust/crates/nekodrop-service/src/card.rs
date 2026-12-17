@@ -372,7 +372,7 @@ pub fn find(instance_id: Option<&str>) -> Option<CardInfo> {
 /// Eject a Realtek USB adapter's driver-CD mode back to its Wi-Fi function so a
 /// card power-cycled while taken by WinUSB is found again. False when none.
 pub fn switch_realtek_cd_mode() -> bool {
-    switch_realtek_cd_mode_platform()
+    false
 }
 
 /// Enumerates PCI/USB network controller candidates for manual selection in Settings.
@@ -850,10 +850,9 @@ mod platform {
         instance_id: Option<&str>,
         plugins: &[AdapterProfile],
     ) -> Option<CardInfo> {
-        let manual_sel = manual_selection();
-        let mut manual_match: Option<CardInfo> = None;
-
-        for bus in ["PCI", "USB"] {
+        let _ = plugins;
+        let profile = card_catalog::mt7612u_profile();
+        for bus in ["USB"] {
             let bus_w = to_wide(bus);
             let set = unsafe {
                 SetupDiGetClassDevsW(
@@ -889,17 +888,11 @@ mod platform {
                 if is_usb_interface_child(&id) {
                     continue;
                 }
-                if let Some(profile) =
-                    match_active(&id).or_else(|| card_catalog::match_profile(plugins, &id).cloned())
-                {
-                    found = Some(describe(set, &mut data, id, profile));
-                    break;
-                }
-                if manual_match.is_none()
-                    && matches_manual_hardware_prefix(&id, &manual_sel.hardware_id)
-                {
-                    if let Some(mp) = manual_profile(&id, &manual_sel.model) {
-                        manual_match = Some(describe(set, &mut data, id, mp));
+                if card_catalog::match_profile(std::slice::from_ref(&profile), &id).is_some() {
+                    let card = describe(set, &mut data, id, profile.clone());
+                    if card.started && card.service.eq_ignore_ascii_case("WinUSB") {
+                        found = Some(card);
+                        break;
                     }
                 }
             }
@@ -910,13 +903,13 @@ mod platform {
                 return found;
             }
         }
-        manual_match
+        None
     }
 
     pub fn candidates() -> Vec<CardCandidate> {
         let models = manual_models();
         let mut list = Vec::new();
-        for (bus_name, bus_kind) in [("PCI", RadioBusKind::Pci), ("USB", RadioBusKind::Usb)] {
+        for (bus_name, bus_kind) in [("USB", RadioBusKind::Usb)] {
             let vendors: HashSet<&'static str> = models
                 .iter()
                 .filter(|m| m.bus == bus_kind)

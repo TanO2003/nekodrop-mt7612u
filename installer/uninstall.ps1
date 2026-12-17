@@ -270,38 +270,14 @@ Try-Step 'Service' {
   }
 }
 
-Try-Step 'Driver package and certificate' {
-  # pnputil's /format xml exists only on newer Windows 11 (24H2 and later): on
-  # Windows 10 the cast failed and our packages stayed in the driver store. Then
-  # the published INFs are read directly (as restore.ps1's Get-DriverStore).
-  $ours = @()
-  $store = $null
-  try { $store = [xml](pnputil /enum-drivers /format xml 2>$null | Out-String) } catch { }
-  if ($store -and $store.PnpUtil -and $store.PnpUtil.Driver) {
-    $ours = @($store.PnpUtil.Driver | Where-Object { $_.OriginalName -eq 'winawdl_regproxy.inf' -and $_.ProviderName -eq 'winairdrop project' } |
-              ForEach-Object { $_.DriverName })
-  } else {
-    $ours = @(Get-ChildItem -LiteralPath (Join-Path $env:windir 'INF') -Filter 'oem*.inf' -File -ErrorAction SilentlyContinue |
-              Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-              Where-Object { $t = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue
-                             $t -match '(?i)winawdl_regproxy' -and $t -match '(?i)winairdrop project' } |
-              ForEach-Object { $_.Name })
-  }
-  foreach ($name in $ours) {
-    pnputil /delete-driver $name /uninstall /force | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "pnputil /delete-driver $name exited $LASTEXITCODE" }
-  }
-  foreach ($s in 'Root', 'TrustedPublisher') {
-    Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item -ErrorAction Stop
-  }
-}
+# The USB fork installs no driver or certificate.
 
 Try-Step 'Firewall' {
   Get-NetFirewallRule -Group 'nekodrop AirDrop' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
 }
 
 # The TAP-Windows package can also be in use by another program.
-Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+# The USB fork installs no TAP adapter.
 
 Try-Step 'Files' {
   Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue

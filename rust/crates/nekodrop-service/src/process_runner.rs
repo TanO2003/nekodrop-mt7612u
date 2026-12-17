@@ -393,6 +393,12 @@ impl DaemonChild {
         F: Fn(String) + Send + Sync + 'static,
     {
         let mut cmd = Command::new(exe);
+        if exe.ends_with("nekodrop-radio-mt76x2u.exe") {
+            cmd.env("DEVOURER_MT7612U_FW_DIR", "firmware")
+                .env("NEKO_PARENT_PID", std::process::id().to_string());
+        } else if exe.ends_with("awdld.exe") {
+            cmd.env("AWDL_FIXED_CHANNEL_DISCOVERY", "1");
+        }
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

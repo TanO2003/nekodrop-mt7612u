@@ -2,7 +2,11 @@
 set -euo pipefail
 
 base=$(git rev-parse HEAD)
-git fetch --no-tags https://github.com/zheznanohana/nekodrop.git refs/heads/main
+if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+  git fetch --no-tags https://github.com/zheznanohana/nekodrop.git refs/heads/main
+else
+  git fetch --no-tags . HEAD
+fi
 upstream=$(git rev-parse FETCH_HEAD)
 git switch -c mt7612u-candidate
 git config user.name 'github-actions[bot]'
@@ -28,7 +32,7 @@ elif [[ ${REBUILD:-false} != true ]]; then
   fi
 fi
 
-upstream_version=$(sed -nE 's/.*<Version>([0-9]+\.[0-9]+\.[0-9]+)<\/Version>.*/\1/p' app/client/NekoDrop.csproj)
+upstream_version=$(sed -nE 's/^#define AppVersion "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' installer/nekodrop.iss)
 [[ $upstream_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 version="$upstream_version.$GITHUB_RUN_NUMBER"
 git bundle create candidate.bundle refs/heads/mt7612u-candidate

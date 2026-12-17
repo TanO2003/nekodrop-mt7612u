@@ -521,6 +521,10 @@ if ($SelfTest) {
 
 # --------------------------------------------------------------- elevation
 # What "#Requires -RunAsAdministrator" did, before anything is written.
+if (Test-Path -LiteralPath "$PSScriptRoot\mt7612u-usb-only") {
+  Write-Output 'No PCI adapter was taken. MT7612U remains bound to WinUSB.'
+  exit 0
+}
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {

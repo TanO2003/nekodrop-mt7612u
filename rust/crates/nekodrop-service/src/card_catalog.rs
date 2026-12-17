@@ -49,6 +49,7 @@ pub enum ChipKind {
     Iwx,
     Rtl8852,
     Rtl8852Usb,
+    Mt7612Usb,
     Rtw89,
     Mt7902,
     Mt7925,
@@ -681,6 +682,27 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             plugin_launch: None,
         },
     ]
+}
+
+/// The fork only uses pre-bound WinUSB. No proxy INF or station takeover.
+pub fn mt7612u_profile() -> AdapterProfile {
+    AdapterProfile {
+        vendor_id: "0E8D".into(),
+        device_id: "7612".into(),
+        vendor_name: "MediaTek".into(),
+        family_name: "MT7612U (USB)".into(),
+        chip: ChipKind::Mt7612Usb,
+        capabilities: AdapterCapabilities::RTL8852_USB,
+        bus: RadioBus::Usb,
+        active: true,
+        radio_family: None,
+        proxy_inf_name: String::new(),
+        proxy_service: "WinUSB".into(),
+        proxy_provider: String::new(),
+        vendor_provider_patterns: vec![],
+        plugin_id: None,
+        plugin_launch: None,
+    }
 }
 
 /// Converts a verified external `RadioPluginManifest` into dynamic `AdapterProfile` entries.

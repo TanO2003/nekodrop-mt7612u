@@ -177,7 +177,7 @@ impl HardwareBackend for WindowsHardwareBackend {
         card::find_with_plugins(id, &self.plugins)
     }
     fn candidates(&self) -> Vec<CardCandidate> {
-        card::candidates()
+        Vec::new()
     }
     fn manual(&self, hw: &str, model: &str) {
         card::set_manual_selection(hw, model)
@@ -354,7 +354,7 @@ impl HardwareBackend for WindowsHardwareBackend {
         use crate::card_catalog::ChipKind;
         if matches!(
             c.profile.chip,
-            ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Plugin
+            ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Mt7612Usb | ChipKind::Plugin
         ) {
             return Ok(());
         }
